@@ -1,0 +1,5 @@
+node_modules
+dist
+dev-dist
+e2e/screenshots
+*.log
