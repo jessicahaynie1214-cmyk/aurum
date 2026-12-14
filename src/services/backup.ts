@@ -81,6 +81,11 @@ export function validateBackup(raw: unknown): ValidationResult {
 /** Replace all synchronised data with the backup's (caller creates a recovery snapshot first). */
 export async function replaceAllData(b: BackupFile): Promise<void> {
   await db.transaction('rw', [...SYNCED_TABLES.map(tableOf), db.outbox, db.shadow, db.conflicts], async () => {
+    // Sync bookkeeping describes the replaced data; it is rebuilt when the
+    // restored data is made the shared dataset (Sync → replace cloud).
+    await db.outbox.clear();
+    await db.shadow.clear();
+    await db.conflicts.clear();
     for (const t of SYNCED_TABLES) {
       await tableOf(t).clear();
       const rows = (b.tables as any)[t] ?? [];
