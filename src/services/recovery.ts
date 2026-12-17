@@ -17,7 +17,8 @@ export async function createRecoverySnapshot(reason: string, kind: BackupMetadat
     await target.backups.add(meta);
     await target.recoveryData.add({ id: meta.id, json });
     const retention = Math.max(1, (await target.settings.get('app'))?.recoveryRetention ?? 10);
-    const all = await target.backups.orderBy('createdAt').toArray();
+    // The pre-upgrade snapshot is kept until the user deletes it; it never counts toward retention.
+    const all = (await target.backups.orderBy('createdAt').toArray()).filter((b) => b.kind !== 'pre_migration');
     const excess = all.length - retention;
     for (const old of all.slice(0, Math.max(0, excess))) {
       await target.backups.delete(old.id);

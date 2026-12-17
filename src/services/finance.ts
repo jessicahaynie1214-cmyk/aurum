@@ -2,8 +2,10 @@ import { db } from '../db/db';
 import { mutate, nowIso, uid, ValidationError } from '../db/repo';
 import { computeMetrics, overAllocatedAccounts } from '../domain/metrics';
 import { goalProgress } from '../domain/goals';
-import { isISODate, quarterEnd, quarterOf } from '../domain/dates';
-import { buildPlan, loadAll } from './data';
+import { addDays, isISODate, quarterEnd, quarterOf } from '../domain/dates';
+import { paydaysBetween } from '../domain/schedule';
+import { paycheckRows, planFromRow } from '../domain/paychecks';
+import { analyseGoals, loadAll, type DataSet } from './data';
 import { scheduleRecovery } from './recovery';
 import type * as T from '../domain/types';
 import { isDebtType } from '../domain/types';
@@ -147,6 +149,11 @@ export async function clearIncomeOverride(id: string) {
   await mutate(['incomeOccurrences'], (w) => w.delete('incomeOccurrences', id));
 }
 
+// Expense schedules are RETIRED in Revision 1.1: there is no UI to create or
+// edit them and they are excluded from every calculation. Stored records are
+// preserved (and still backed up and synchronised). These functions remain only
+// so existing records can be inspected programmatically.
+
 export async function saveExpense(s: T.ExpenseSchedule) {
   if (!s.name.trim()) throw new ValidationError('Name is required.');
   if (!isISODate(s.anchorDate)) throw new ValidationError('Choose a valid first due date.');
@@ -196,22 +203,20 @@ export async function activeReview(): Promise<T.FinancialReview | undefined> {
 }
 
 /**
- * Begins (or resumes) a review. Paycheck plans whose payday has arrived are
- * frozen into completed budget history BEFORE balances change, preserving
- * their original planned amounts. The reusable checklist starts fresh.
+ * Begins (or resumes) a review. Paychecks whose payday has arrived are frozen
+ * into completed budget history (Revision 1.1 model) BEFORE balances change.
+ * Plans frozen earlier are never overwritten.
  */
 export async function startReview(today: T.ISODate): Promise<T.FinancialReview> {
   const existing = await activeReview();
   if (existing && existing.status === 'in_progress') return existing;
   const data = await loadAll();
-  const plan = buildPlan(data, today);
-  return mutate(['reviews', 'settings', 'budgetPlans', 'checklistCompletions'], async (w) => {
-    for (const p of plan.forecast.periods) {
-      if (!p.payday || p.payday > today) continue;
-      if (await db.budgetPlans.get(`plan:${p.payday}`)) continue;
-      await w.put('budgetPlans', planFromPeriod(p));
+  const plans = passedPaycheckPlans(data, today);
+  return mutate(['reviews', 'settings', 'budgetPlans'], async (w) => {
+    for (const p of plans) {
+      if (await db.budgetPlans.get(p.id)) continue;
+      await w.put('budgetPlans', p);
     }
-    for (const c of await db.checklistCompletions.where('reviewId').equals('open').toArray()) await w.delete('checklistCompletions', c.id);
     const r: T.FinancialReview = {
       id: uid(), status: 'in_progress', startedAt: nowIso(), effectiveDate: today, confirmedAccountIds: [], reviewedFunds: false,
     };
@@ -222,22 +227,34 @@ export async function startReview(today: T.ISODate): Promise<T.FinancialReview> 
   });
 }
 
-export function planFromPeriod(p: import('../domain/forecast').PeriodSummary): T.BudgetPlan {
-  return {
-    id: `plan:${p.payday}`, payday: p.payday!, status: 'completed', finalisedAt: nowIso(),
-    openingCash: p.opening, income: p.income, outflows: p.outflows, closingCash: p.closing,
-    lines: p.events.map((e) => ({ label: e.label, group: e.group, amount: e.cashDelta, date: e.date, estimated: e.estimated || e.missing })),
-  };
+/**
+ * Paychecks since the last frozen plan (at most the last three) up to today,
+ * each computed as it stood on its own payday under the Revision 1.1 model.
+ */
+export function passedPaycheckPlans(data: DataSet, today: T.ISODate): T.BudgetPlan[] {
+  const lastFrozen = data.budgetPlans.map((p) => p.payday).sort().pop();
+  const from = lastFrozen ? addDays(lastFrozen, 1) : addDays(today, -42);
+  const ov = new Map(data.incomeOccurrences.map((o) => [o.id, o]));
+  const pays = paydaysBetween(data.incomeSchedules, ov, from, addDays(today, 45));
+  const passed = pays.filter((p) => p <= today).slice(-3);
+  const out: T.BudgetPlan[] = [];
+  for (const payday of passed) {
+    const next = pays.find((p) => p > payday) ?? null;
+    const goals = analyseGoals(data, payday);
+    const [row] = paycheckRows({ today: payday, incomeSchedules: data.incomeSchedules, incomeOverrides: data.incomeOccurrences, goals, allocations: data.allocations }, [payday], next);
+    out.push(planFromRow(row, nowIso()));
+  }
+  return out;
 }
 
 /** Freeze one paycheck plan into history explicitly. Existing history is never overwritten. */
 export async function completePaycheckPlan(payday: T.ISODate, today: T.ISODate) {
   const data = await loadAll();
-  const p = buildPlan(data, today).forecast.periods.find((x) => x.payday === payday);
-  if (!p) throw new ValidationError('That paycheck is not in the current forecast.');
+  const p = passedPaycheckPlans({ ...data, budgetPlans: data.budgetPlans.filter((x) => x.payday < payday) }, today).find((x) => x.payday === payday);
+  if (!p) throw new ValidationError('Only a paycheck whose payday has arrived can be completed.');
   await mutate(['budgetPlans'], async (w) => {
     if (await db.budgetPlans.get(`plan:${payday}`)) throw new ValidationError('This paycheck plan is already completed and cannot be overwritten.');
-    await w.put('budgetPlans', planFromPeriod(p));
+    await w.put('budgetPlans', p);
   });
 }
 
@@ -284,22 +301,16 @@ export async function checkFinalise(reviewId: string): Promise<FinaliseCheck> {
  * unique index locally and on the server), records goal completions (no
  * points are ever awarded for financial goals) and clears the active review.
  */
-export async function finaliseReview(reviewId: string, today: T.ISODate): Promise<T.BalanceSnapshot> {
+export async function finaliseReview(reviewId: string, _today?: T.ISODate): Promise<T.BalanceSnapshot> {
   const check = await checkFinalise(reviewId);
   if (!check.ok) throw new ValidationError(check.problems.join(' '));
-  const data = await loadAll();
-  const plan = buildPlan(data, today);
   const snap = await mutate(['reviews', 'snapshots', 'settings', 'goals', 'accounts', 'funds'], async (w) => {
     const r = await db.reviews.get(reviewId);
     if (!r || r.status !== 'in_progress') throw new ValidationError('Review already finalised.');
     if (await db.snapshots.where('reviewId').equals(reviewId).count()) throw new ValidationError('A snapshot already exists for this review.');
     const accounts = await db.accounts.toArray();
     const funds = await db.funds.toArray();
-    const metrics = computeMetrics({
-      accounts, funds, income: data.incomeSchedules, expenses: data.expenseSchedules,
-      includeDebtMinimumsInEssential: data.settings.includeDebtMinimumsInEssential,
-      availableSpending: plan.forecast.ok && !plan.forecast.affordabilityBlocked ? plan.forecast.availableSpending : null,
-    });
+    const metrics = computeMetrics({ accounts, funds });
     const snapshot: T.BalanceSnapshot = {
       id: uid(), reviewId, effectiveDate: r.effectiveDate, createdAt: nowIso(),
       accounts: accounts.map((a) => ({ accountId: a.id, name: a.name, type: a.type, balance: a.balance, active: a.active })),
@@ -313,7 +324,7 @@ export async function finaliseReview(reviewId: string, today: T.ISODate): Promis
     for (const g of await db.goals.toArray()) {
       if (g.status !== 'active') continue;
       const p = goalProgress(g, accounts, funds);
-      if (p !== null && p >= g.targetAmount) await w.put('goals', { ...g, status: 'completed', completedDate: r.effectiveDate });
+      if (p !== null && p >= g.targetAmount) await w.put('goals', { ...g, status: 'completed', completedDate: r.effectiveDate, completedAt: nowIso() });
     }
     return snapshot;
   });
@@ -331,7 +342,7 @@ export async function abandonReview(reviewId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Reusable checklist
+// Reusable checklist — RETIRED in Revision 1.1 (no UI). Records are preserved.
 // ---------------------------------------------------------------------------
 
 export async function saveChecklistItem(t: T.ChecklistTemplate) {
@@ -360,7 +371,7 @@ export async function toggleChecklist(cycleId: string, templateId: string, done:
 export function unfinishedQuarterGoals(goals: T.FinancialGoal[], today: T.ISODate) {
   const { year, q } = quarterOf(today);
   const startOfQuarter = `${year}-${String((q - 1) * 3 + 1).padStart(2, '0')}-01`;
-  return goals.filter((g) => g.status === 'active' && g.period === 'quarterly' && g.targetDate < startOfQuarter);
+  return goals.filter((g) => g.status === 'active' && g.period === 'quarterly' && !!g.targetDate && g.targetDate < startOfQuarter);
 }
 
 export async function carryGoalForward(goalId: string, today: T.ISODate) {

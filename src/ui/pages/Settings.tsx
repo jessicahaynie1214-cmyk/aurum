@@ -1,32 +1,31 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../context';
-import { Button, Callout, Card, Field, MoneyInput, NumberInput, Select, Tabs, TextInput, Toggle, attempt, useConfirm } from '../components';
-import { updateSettings, saveCategory, deleteCategory } from '../../services/settings';
-import { THEME_PRESETS, ELEMENT_MEANING, DEFAULT_EFFORT_SCALE } from '../../services/defaults';
+import { Button, Callout, Card, Field, Modal, NumberInput, Select, Tabs, TextInput, attempt, useConfirm } from '../components';
+import { updateSettings, saveCategory, deleteCategory, saveSubcategory, deleteSubcategory, reorderSubcategories, newSubcategoryOrder } from '../../services/settings';
+import { THEME_PRESETS, ELEMENT_MEANING, DEFAULT_EFFORT_SCALE, ELEMENTS, ELEMENT_TITLE } from '../../services/defaults';
 import { contrast } from '../theme';
 import { uid } from '../../db/repo';
 import { DB_MODE_KEY, isDemo } from '../../db/db';
-import { ChecklistView } from '../modules/Oracle';
-import type { ApplicationSettings, Category, EffortLevel, ThemeSettings } from '../../domain/types';
+import type { ApplicationSettings, Category, EffortLevel, Element, Subcategory, ThemeSettings } from '../../domain/types';
 
-type Tab = 'general' | 'appearance' | 'categories' | 'points' | 'finance' | 'checklist' | 'data';
+type Tab = 'general' | 'appearance' | 'categories' | 'points' | 'schedule' | 'data';
+const TABS: Tab[] = ['general', 'appearance', 'categories', 'points', 'schedule', 'data'];
 
 export function SettingsPage() {
   const { data, sub, go } = useApp();
-  const tab = (sub as Tab) ?? 'general';
+  const tab: Tab = TABS.includes(sub as Tab) ? (sub as Tab) : 'general';
   return (
     <div>
       <div className="page-head"><div><h1><span className="sym">⚙</span>Settings</h1><p>Everything here is stored with your data and syncs to your other devices.</p></div></div>
       <Tabs<Tab> value={tab} onChange={(t) => go('settings', t)} tabs={[
         { value: 'general', label: 'Names' }, { value: 'appearance', label: 'Appearance' }, { value: 'categories', label: 'Categories' },
-        { value: 'points', label: 'Points' }, { value: 'finance', label: 'Budget & debt' }, { value: 'checklist', label: 'Checklist' }, { value: 'data', label: 'Data' },
+        { value: 'points', label: 'Points' }, { value: 'schedule', label: 'Schedule' }, { value: 'data', label: 'Data' },
       ]} />
       {tab === 'general' && <General s={data.settings} />}
       {tab === 'appearance' && <Appearance s={data.settings} />}
       {tab === 'categories' && <Categories />}
       {tab === 'points' && <Points s={data.settings} />}
-      {tab === 'finance' && <Finance s={data.settings} />}
-      {tab === 'checklist' && <ChecklistView />}
+      {tab === 'schedule' && <Schedule s={data.settings} />}
       {tab === 'data' && <DataSettings s={data.settings} />}
     </div>
   );
@@ -102,12 +101,102 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 }
 
 function Categories() {
+  return (
+    <div className="stack">
+      <SubcategoryManager />
+      <CustomCategories />
+    </div>
+  );
+}
+
+/** Bazaar element → subcategory management (Revision 1.1). */
+function SubcategoryManager() {
+  const { data } = useApp();
+  const { ask, element } = useConfirm();
+  const [editing, setEditing] = useState<Subcategory | null>(null);
+  const [removing, setRemoving] = useState<Subcategory | null>(null);
+  const used = (id: string) => data.rewards.filter((r) => r.subcategoryId === id).length;
+  const move = async (el: Element, id: string, dir: -1 | 1) => {
+    const ids = data.subcategories.filter((x) => x.element === el).sort((a, b) => a.order - b.order).map((x) => x.id);
+    const i = ids.indexOf(id);
+    const j = i + dir;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    await attempt(() => reorderSubcategories(ids));
+  };
+  return (
+    <Card title="Bazaar subcategories" subtitle="Each reward has an element and, optionally, a subcategory. Removing a subcategory never removes rewards.">
+      {ELEMENTS.map((el) => {
+        const subs = data.subcategories.filter((x) => x.element === el).sort((a, b) => a.order - b.order);
+        return (
+          <section key={el} className={`sub-section el-${el}`}>
+            <div className="row-between"><h4>{ELEMENT_TITLE[el]}</h4>
+              <Button small onClick={async () => setEditing({ id: uid(), element: el, name: '', order: await newSubcategoryOrder(el) })}>Add</Button></div>
+            <div className="list">{subs.map((x, i) => (
+              <div key={x.id} className="list-item wrap">
+                <div className="grow"><strong>{x.name}</strong><div className="muted tiny">{used(x.id)} reward{used(x.id) === 1 ? '' : 's'}</div></div>
+                <button className="icon-btn" aria-label={`Move ${x.name} up`} disabled={i === 0} onClick={() => move(el, x.id, -1)}>↑</button>
+                <button className="icon-btn" aria-label={`Move ${x.name} down`} disabled={i === subs.length - 1} onClick={() => move(el, x.id, 1)}>↓</button>
+                <Button small onClick={() => setEditing(x)}>Edit</Button>
+                <Button small variant="danger" onClick={async () => {
+                  if (used(x.id)) setRemoving(x);
+                  else if (await ask(`Remove ${x.name}?`, 'No rewards use it.', 'Remove', true)) attempt(() => deleteSubcategory(x.id), 'Removed');
+                }}>Remove</Button>
+              </div>
+            ))}</div>
+            {!subs.length && <p className="muted small">No subcategories.</p>}
+          </section>
+        );
+      })}
+      {editing && <SubcategoryEditor sub={editing} onClose={() => setEditing(null)} />}
+      {removing && <RemoveSubcategory sub={removing} onClose={() => setRemoving(null)} />}
+      {element}
+    </Card>
+  );
+}
+
+function SubcategoryEditor({ sub, onClose }: { sub: Subcategory; onClose: () => void }) {
+  const { data } = useApp();
+  const [x, setX] = useState(sub);
+  const exists = data.subcategories.some((y) => y.id === sub.id);
+  const moving = exists && x.element !== sub.element;
+  return (
+    <Modal open onClose={onClose} title={exists ? `Edit ${sub.name}` : 'New subcategory'} footer={<>
+      <div className="spacer" /><Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" onClick={async () => { if (await attempt(() => saveSubcategory(x), 'Saved')) onClose(); }}>Save</Button>
+    </>}>
+      <div className="form-grid">
+        <Field label="Name"><TextInput value={x.name} onChange={(v) => setX({ ...x, name: v })} /></Field>
+        <Field label="Element"><Select value={x.element} onChange={(v) => setX({ ...x, element: v as Element })} options={ELEMENTS.map((e) => ({ value: e, label: ELEMENT_TITLE[e] }))} /></Field>
+      </div>
+      {moving && <Callout tone="info">Rewards in this subcategory move to the {ELEMENT_TITLE[x.element]} element with it.</Callout>}
+    </Modal>
+  );
+}
+
+function RemoveSubcategory({ sub, onClose }: { sub: Subcategory; onClose: () => void }) {
+  const { data } = useApp();
+  const others = data.subcategories.filter((x) => x.element === sub.element && x.id !== sub.id);
+  const [target, setTarget] = useState('');
+  const n = data.rewards.filter((r) => r.subcategoryId === sub.id).length;
+  return (
+    <Modal open onClose={onClose} title={`Remove ${sub.name}`} footer={<>
+      <div className="spacer" /><Button onClick={onClose}>Cancel</Button>
+      <Button variant="danger" onClick={async () => { if (await attempt(() => deleteSubcategory(sub.id, target || undefined), 'Subcategory removed')) onClose(); }}>Remove subcategory</Button>
+    </>}>
+      <p className="small">{n} reward{n === 1 ? '' : 's'} use{n === 1 ? 's' : ''} this subcategory. The rewards are kept.</p>
+      <Field label="Move them to"><Select value={target} onChange={setTarget} options={[{ value: '', label: 'Unassigned' }, ...others.map((x) => ({ value: x.id, label: x.name }))]} /></Field>
+    </Modal>
+  );
+}
+
+function CustomCategories() {
   const { data } = useApp();
   const [edit, setEdit] = useState<Category | null>(null);
   const { ask, element } = useConfirm();
   const cats = [...data.categories].sort((a, b) => a.order - b.order);
   return (
-    <Card title="Categories" subtitle="Used for projects and rewards. The four elements can be renamed but not removed."
+    <Card title="Elements & custom categories" subtitle="Used for projects and rewards. The four elements can be renamed but not removed."
       actions={<Button small variant="primary" onClick={() => setEdit({ id: uid(), name: '', color: '#c9a24a', symbol: '✶', builtIn: false, order: cats.length + 1 })}>Add category</Button>}>
       <div className="list">{cats.map((c) => (
         <div key={c.id} className={`list-item ${c.element ? `el-${c.element}` : ''}`}>
@@ -132,6 +221,16 @@ function Categories() {
   );
 }
 
+function CycleBonus({ s }: { s: ApplicationSettings }) {
+  const [bonus, setBonus] = useState<number | undefined>(s.defaultCycleBonus ?? 100);
+  return (
+    <Card title="Default cycle bonus" subtitle="Points awarded when all ten achievements of a cycle are earned. Each new cycle copies this value; changing it never alters existing cycles.">
+      <Field label="Bonus points"><NumberInput value={bonus} min={0} onChange={setBonus} ariaLabel="Default cycle bonus" /></Field>
+      <Button variant="primary" onClick={() => attempt(() => updateSettings({ defaultCycleBonus: bonus ?? 0 }), 'Saved')}>Save</Button>
+    </Card>
+  );
+}
+
 function Points({ s }: { s: ApplicationSettings }) {
   const [rate, setRate] = useState<number | undefined>(s.pointsPerDollarMilli / 1000);
   const [scale, setScale] = useState<EffortLevel[]>(s.effortScale);
@@ -146,6 +245,7 @@ function Points({ s }: { s: ApplicationSettings }) {
           if (await ask('Change conversion rate?', 'New point costs apply to rewards not yet budgeted. Budgeted rewards keep their reserved points unless you revise them.', 'Change rate')) attempt(() => updateSettings({ pointsPerDollarMilli: milli }), 'Rate saved');
         }}>Save rate</Button>
       </Card>
+      <CycleBonus s={s} />
       <Card title="Effort scale" subtitle="Used for suggested project points. Changing it never alters points already awarded.">
         {scale.map((e, i) => (
           <div key={e.key} className="row" style={{ marginBottom: 8 }}>
@@ -166,31 +266,20 @@ function Points({ s }: { s: ApplicationSettings }) {
   );
 }
 
-function Finance({ s }: { s: ApplicationSettings }) {
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function Schedule({ s }: { s: ApplicationSettings }) {
   const { go } = useApp();
-  const [cushion, setCushion] = useState<number | undefined>(s.cashCushion);
-  const [strategy, setStrategy] = useState(s.debtStrategy);
-  const [extra, setExtra] = useState<number | undefined>(s.extraDebtMonthly);
-  const [incl, setIncl] = useState(s.includeDebtMinimumsInEssential);
+  const [start, setStart] = useState(String(s.weekStartsOn ?? 0));
   return (
     <div className="stack">
-      <Card title="Budget">
-        <div className="form-grid">
-          <Field label="Cash cushion" hint="Minimum balance every plan must keep. Spending capacity is calculated above this."><MoneyInput value={cushion} onChange={setCushion} /></Field>
-        </div>
-        <Toggle checked={incl} onChange={setIncl} label="Include debt minimum payments in essential monthly expenses (emergency coverage)" />
+      <Card title="Weekly view" subtitle="Which day each week starts on in the Destiny Map's Weekly View.">
+        <Field label="Week starts on"><Select value={start} onChange={setStart} options={WEEKDAYS.map((d, i) => ({ value: String(i), label: d }))} /></Field>
+        <Button variant="primary" onClick={() => attempt(() => updateSettings({ weekStartsOn: Number(start) }), 'Saved')}>Save</Button>
       </Card>
-      <Card title="Debt repayment preferences">
-        <div className="form-grid">
-          <Field label="Strategy"><Select value={strategy} onChange={setStrategy} options={[{ value: 'avalanche', label: 'Avalanche — highest interest first' }, { value: 'snowball', label: 'Snowball — smallest balance first' }, { value: 'custom', label: 'Custom priority order' }]} /></Field>
-          <Field label="Extra payment per month (scenario)"><MoneyInput value={extra} onChange={setExtra} /></Field>
-        </div>
+      <Card title="Income schedules" subtitle="Your biweekly salary, bonuses and other income are managed in the Oracle.">
+        <Button onClick={() => go('oracle', 'income')}>Edit income schedules</Button>
       </Card>
-      <div className="row">
-        <Button variant="primary" onClick={() => attempt(() => updateSettings({ cashCushion: cushion ?? 0, debtStrategy: strategy, extraDebtMonthly: extra ?? 0, includeDebtMinimumsInEssential: incl }), 'Saved')}>Save</Button>
-        <Button onClick={() => go('oracle', 'income')}>Edit pay schedule</Button>
-        <Button onClick={() => go('oracle', 'expenses')}>Edit recurring expenses</Button>
-      </div>
     </div>
   );
 }

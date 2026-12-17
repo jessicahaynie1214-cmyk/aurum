@@ -1,6 +1,6 @@
-import type { ApplicationSettings, Category, EffortLevel, ThemeSettings } from '../domain/types';
+import type { ApplicationSettings, Category, EffortLevel, Element, ThemeSettings } from '../domain/types';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const THEME_PRESETS: Record<string, ThemeSettings> = {
   midnight: {
@@ -63,3 +63,23 @@ export function defaultSettings(): ApplicationSettings {
     createdAt: new Date().toISOString(),
   };
 }
+
+/** Default Bazaar subcategories (Revision 1.1). Editable; added once, never re-added after deletion. */
+export const DEFAULT_SUBCATEGORIES: Record<Element, string[]> = {
+  fire: ['Beauty', 'Skincare', 'Bodycare', 'Haircare', 'Wardrobe', 'Accessories', 'Fitness', 'Health & Wellness', 'Spa & Treatments'],
+  water: ['Home', 'Interior Design', 'Holidays', 'Spirituality', 'Dining & Treats', 'Experiences', 'Travel', 'Comfort & Relaxation', 'Gifts'],
+  air: ['Writing', 'Reading', 'Arts & Crafts', 'Scrapbooking', 'Hobbies', 'Technology', 'Movies & Television', 'Music', 'Gaming', 'Education'],
+  earth: ['Career', 'Business', 'Professional Development', 'Office Equipment', 'Vehicle', 'Organization'],
+};
+
+export const ELEMENTS: Element[] = ['fire', 'water', 'air', 'earth'];
+export const ELEMENT_TITLE: Record<Element, string> = {
+  fire: 'Fire — Physical', water: 'Water — Emotional & Spiritual', air: 'Air — Intellectual & Creative', earth: 'Earth — Monetary & Professional',
+};
+
+/** Deterministic id so two devices seeding offline create the same record, never a duplicate. */
+export const defaultSubcategoryId = (el: Element, name: string) =>
+  `sub-${el}-${name.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+
+export const DEFAULT_CYCLE_BONUS = 100;
+export const DEFAULT_WEEK_START = 0;

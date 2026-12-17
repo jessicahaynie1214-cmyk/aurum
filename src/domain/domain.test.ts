@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { addMonths, quartersBetween } from './dates';
 import { parseMoney, roundCents, formatMoney } from './money';
 import { intervalDates, monthlyDates, paydaysBetween } from './schedule';
-import { computeForecast, evaluatePurchase, earliestAffordablePaycheck } from './forecast';
-import { simulateDebts, requiredExtraPerPaycheck } from './debt';
-import { analyseGoal, wouldCreateCycle, prerequisitesMet, quarterlyMilestones, linkConflicts } from './goals';
+import { paycheckPlan, paycheckRows, earliestSufficientUnallocated, planFromRow } from './paychecks';
+import { evaluateInstance, pointsEarnedSince, slotInstances, snapshotOf } from './achievements';
+import { analyseGoal, contributionOn, wouldCreateCycle, prerequisitesMet, quarterlyMilestones, linkConflicts } from './goals';
 import { pointBalances, rewardPointCost, rewardState } from './points';
 import { computeMetrics, overAllocatedAccounts, ytdBaseline } from './metrics';
-import { acct, baseInput, bill, salary } from '../test/fixtures';
-import type { BudgetAllocation, FinancialGoal, PointLedgerEvent } from './types';
+import { acct, salary } from '../test/fixtures';
+import type { AchievementDefinition, AchievementInstance, BudgetAllocation, FinancialGoal, PointLedgerEvent, Project } from './types';
 
 describe('money & dates', () => {
   it('parses and rounds money as integer cents', () => {
@@ -47,176 +47,6 @@ describe('biweekly pay', () => {
   });
 });
 
-describe('forecast', () => {
-  it('builds stub + three paycheck periods and carries closing balances', () => {
-    const f = computeForecast(baseInput({ expenseSchedules: [bill({ id: 'rent', anchorDate: '2026-01-20', amount: 150000 })] }));
-    expect(f.ok).toBe(true);
-    expect(f.periods.map((p) => p.key)).toEqual(['stub', '2026-01-02', '2026-01-16', '2026-01-30']);
-    expect(f.periods[0].closing).toBe(100000);
-    expect(f.periods[1].closing).toBe(300000);
-    expect(f.periods[2].closing).toBe(300000 + 200000 - 150000);
-    expect(f.periods[3].opening).toBe(f.periods[2].closing);
-    expect(f.horizonEnd).toBe('2026-02-12');
-  });
-  it('changes when the checking balance changes', () => {
-    const a = computeForecast(baseInput());
-    const b = computeForecast(baseInput({ accounts: [acct({ id: 'chk', type: 'checking', balance: 50000 })] }));
-    expect(b.periods[3].closing).toBe(a.periods[3].closing - 50000);
-  });
-  it('does not count income already reflected in the opening balance', () => {
-    const accounts = [acct({ id: 'chk', type: 'checking', balance: 100000, balanceDate: '2026-01-02' })];
-    const f = computeForecast(baseInput({ accounts }));
-    expect(f.events.filter((e) => e.source === 'income').map((e) => e.date)).toEqual(['2026-01-16', '2026-01-30', '2026-02-13']);
-    // Marking the payday as pending (not yet deposited) includes it once.
-    const g = computeForecast(baseInput({ accounts, incomeOverrides: [{ id: 'sal:2026-01-02', scheduleId: 'sal', scheduledDate: '2026-01-02', status: 'pending' }] }));
-    expect(g.events.filter((e) => e.source === 'income').length).toBe(4);
-  });
-  it('populates recurring bills in correct periods and reassignment does not duplicate', () => {
-    const exp = [bill({ id: 'phone', anchorDate: '2026-01-20', amount: 5000 })];
-    const f = computeForecast(baseInput({ expenseSchedules: exp }));
-    const phone = f.events.filter((e) => e.sourceId === 'phone');
-    expect(phone.length).toBe(1);
-    expect(phone[0].periodKey).toBe('2026-01-16');
-    const g = computeForecast(baseInput({ expenseSchedules: exp, expenseOverrides: [{ id: 'phone:2026-01-20', scheduleId: 'phone', dueDate: '2026-01-20', fundingPayday: '2026-01-02', status: 'planned' }] }));
-    const p2 = g.events.filter((e) => e.sourceId === 'phone');
-    expect(p2.length).toBe(1);
-    expect(p2[0].periodKey).toBe('2026-01-02');
-    expect(p2[0].reassigned).toBe(true);
-    // late funding warns
-    const h = computeForecast(baseInput({ expenseSchedules: exp, expenseOverrides: [{ id: 'phone:2026-01-20', scheduleId: 'phone', dueDate: '2026-01-20', fundingPayday: '2026-01-30', status: 'planned' }] }));
-    expect(h.events.find((e) => e.sourceId === 'phone')!.warnings.join()).toMatch(/after the due date/);
-  });
-  it('warns about missing essential variable expenses and never treats them as zero silently', () => {
-    const exp = [bill({ id: 'groc', kind: 'groceries', frequency: 'per_paycheck', anchorDate: '2026-01-01', isVariable: true, amount: undefined })];
-    const f = computeForecast(baseInput({ expenseSchedules: exp }));
-    expect(f.missingVariables.length).toBe(3);
-    expect(f.affordabilityBlocked).toBe(true);
-    expect(f.availableSpending).toBe(0);
-    const withEst = computeForecast(baseInput({ expenseSchedules: [{ ...exp[0], amount: 20000 }] }));
-    expect(withEst.missingVariables.length).toBe(3);
-    expect(withEst.missingVariables.every((e) => e.estimated)).toBe(true);
-    expect(withEst.affordabilityBlocked).toBe(false);
-  });
-  it('purchase in an earlier period reduces later shopping capacity; cushion respected', () => {
-    const input = baseInput({ cashCushion: 20000 });
-    const f = computeForecast(input);
-    const cap3 = f.periods[3].shoppingCapacity;
-    const alloc: BudgetAllocation = { id: 'r1', kind: 'reward', name: 'Boots', fundingPayday: '2026-01-02', date: '2026-01-02', amount: 30000, fundingSource: 'cash', status: 'planned', createdAt: '' };
-    const g = computeForecast({ ...input, allocations: [alloc] });
-    expect(g.periods[3].shoppingCapacity).toBe(cap3 - 30000);
-    expect(g.periods[0].shoppingCapacity).toBe(100000 - 20000); // stub spending precedes the payday-funded reward
-    // cushion: capacity never lets balance drop under cushion
-    const tooBig = evaluatePurchase(input, { name: 'x', amount: 80001 + 0, fundingPayday: '2026-01-02', fundingSource: 'cash' });
-    expect(tooBig.affordable).toBe(true); // opening 100000 + 200000 income on payday
-    const ok = evaluatePurchase({ ...input, accounts: [acct({ id: 'chk', type: 'checking', balance: 0 })], expenseSchedules: [bill({ id: 'big', anchorDate: '2026-01-03', amount: 190000, frequency: 'once' })] },
-      { name: 'x', amount: 1000, fundingPayday: '2026-01-02', fundingSource: 'cash' });
-    expect(ok.affordable).toBe(false);
-  });
-  it('detects cash shortfalls between paychecks even when period totals look fine', () => {
-    // Bill due before the payday that is assigned to fund it.
-    const input = baseInput({
-      accounts: [acct({ id: 'chk', type: 'checking', balance: 10000 })],
-      expenseSchedules: [bill({ id: 'rent', frequency: 'once', anchorDate: '2026-01-14', amount: 150000 })],
-      expenseOverrides: [{ id: 'rent:2026-01-14', scheduleId: 'rent', dueDate: '2026-01-14', fundingPayday: '2026-01-16', status: 'planned' }],
-    });
-    // Payday 1/2 brings 2000; rent 1500 on 1/14 ok... make it bigger
-    const f = computeForecast({ ...input, incomeSchedules: [salary({ netAmount: 100000 })] });
-    expect(f.shortfalls.length).toBe(1);
-    expect(f.shortfalls[0].kind).toBe('negative');
-    expect(f.shortfalls[0].lowestDate).toBe('2026-01-14');
-    expect(f.shortfalls[0].amount).toBe(40000);
-    expect(f.shortfalls[0].contributors[0].label).toBe('rent');
-    expect(f.shortfalls[0].suggestions.join(' ')).not.toMatch(/skip/i);
-  });
-  it('credit card purchases add debt and a future repayment, not an immediate cash expense', () => {
-    const card = acct({ id: 'cc', type: 'credit_card', balance: 0, aprBps: 2400, nextPaymentDate: '2026-01-25', purchaseUse: 'planned_purchases' });
-    const input = baseInput({ accounts: [acct({ id: 'chk', type: 'checking', balance: 100000 }), card] });
-    const alloc: BudgetAllocation = { id: 'r1', kind: 'reward', name: 'Lamp', fundingPayday: '2026-01-02', date: '2026-01-05', amount: 20000, fundingSource: 'credit_card', creditAccountId: 'cc', cardRepayment: 'next_due', status: 'planned', createdAt: '' };
-    const f = computeForecast({ ...input, allocations: [alloc] });
-    const purchase = f.events.filter((e) => e.sourceId === 'r1');
-    expect(purchase.find((e) => e.source === 'card_purchase')!.cashDelta).toBe(0);
-    const rep = purchase.filter((e) => e.source === 'card_repayment');
-    expect(rep.length).toBe(1);
-    expect(rep[0].date).toBe('2026-01-25');
-    expect(rep[0].amount).toBe(20000); // no interest: card had no carried balance
-    expect(purchase.reduce((s, e) => s + e.cashDelta, 0)).toBe(-20000); // cash counted once
-    expect(f.projectedDebt.cc).toBe(0);
-    const imm = computeForecast({ ...input, allocations: [{ ...alloc, cardRepayment: 'immediate' }] });
-    expect(imm.events.filter((e) => e.sourceId === 'r1').reduce((s, e) => s + e.cashDelta, 0)).toBe(-20000);
-  });
-  it('repayment-only cards cannot fund purchases', () => {
-    const card = acct({ id: 'cc', type: 'credit_card', balance: 0, purchaseUse: 'repayment_only' });
-    const ev = evaluatePurchase(baseInput({ accounts: [acct({ id: 'chk', type: 'checking', balance: 100000 }), card] }), { name: 'x', amount: 100, fundingPayday: '2026-01-02', fundingSource: 'credit_card', creditAccountId: 'cc' });
-    expect(ev.affordable).toBe(false);
-  });
-  it('earliest affordable paycheck stays within horizon', () => {
-    const input = baseInput({ accounts: [acct({ id: 'chk', type: 'checking', balance: 0 })], expenseSchedules: [bill({ id: 'b', frequency: 'per_paycheck', anchorDate: '2026-01-01', amount: 150000 })] });
-    // net +500 per paycheck
-    expect(earliestAffordablePaycheck(input, { name: 'x', amount: 160000, fundingSource: 'cash' }).payday).toBe(null);
-    expect(earliestAffordablePaycheck(input, { name: 'x', amount: 90000, fundingSource: 'cash' }).payday).toBe('2026-01-16');
-    expect(earliestAffordablePaycheck(input, { name: 'x', amount: 50000, fundingSource: 'cash' }).payday).toBe('2026-01-02');
-  });
-  it('transfers to savings reduce cash but not assets', () => {
-    const input = baseInput({
-      accounts: [acct({ id: 'chk', type: 'checking', balance: 100000 }), acct({ id: 'sav', type: 'savings', balance: 0 })],
-      expenseSchedules: [bill({ id: 'xfer', kind: 'savings_contribution', frequency: 'per_paycheck', anchorDate: '2026-01-01', amount: 10000, toAccountId: 'sav' })],
-    });
-    const f = computeForecast(input);
-    const totalBefore = 100000;
-    const cashAfter = f.timeline[f.timeline.length - 1].balance;
-    expect(cashAfter + f.projectedAccounts.sav).toBe(totalBefore + 3 * 200000);
-  });
-});
-
-describe('debt', () => {
-  const card = acct({ id: 'cc', type: 'credit_card', balance: 500000, aprBps: 2400, minimumPayment: 15000, interestMethod: 'monthly' });
-  const loan = acct({ id: 'ln', type: 'personal_loan', balance: 200000, aprBps: 1000, minimumPayment: 10000, interestMethod: 'monthly' });
-  it('responds to payment changes', () => {
-    const a = simulateDebts([card], { startDate: '2026-01-01', strategy: 'avalanche', extraMonthly: 0 });
-    const b = simulateDebts([card], { startDate: '2026-01-01', strategy: 'avalanche', extraMonthly: 10000 });
-    expect(b.debts[0].payoffDate! < a.debts[0].payoffDate!).toBe(true);
-    expect(b.totalInterest).toBeLessThan(a.totalInterest);
-  });
-  it('snowball vs avalanche ordering', () => {
-    const av = simulateDebts([card, loan], { startDate: '2026-01-01', strategy: 'avalanche', extraMonthly: 20000 });
-    const sn = simulateDebts([card, loan], { startDate: '2026-01-01', strategy: 'snowball', extraMonthly: 20000 });
-    expect(sn.debts.find((d) => d.accountId === 'ln')!.payoffDate! < av.debts.find((d) => d.accountId === 'ln')!.payoffDate!).toBe(true);
-    expect(av.totalInterest).toBeLessThanOrEqual(sn.totalInterest);
-  });
-  it('promotional expiry raises interest', () => {
-    const promo = { ...card, promoAprBps: 0, promoExpires: '2026-07-01' };
-    const p = simulateDebts([promo], { startDate: '2026-01-01', strategy: 'minimum', extraMonthly: 0 });
-    const n = simulateDebts([card], { startDate: '2026-01-01', strategy: 'minimum', extraMonthly: 0 });
-    expect(p.schedule[0].interest).toBe(0);
-    expect(p.schedule[8].interest).toBeGreaterThan(0);
-    expect(p.totalInterest).toBeLessThan(n.totalInterest);
-  });
-  it('deferred interest is charged if unpaid at expiry; flags unknown accrual', () => {
-    const d = { ...card, promoType: 'deferred' as const, promoAprBps: 0, promoExpires: '2026-04-01', promoStartDate: '2026-01-01' };
-    const r = simulateDebts([d], { startDate: '2026-01-01', strategy: 'minimum', extraMonthly: 0 });
-    expect(r.debts[0].notes.join()).toMatch(/deferred interest/i);
-    const u = simulateDebts([{ ...d, promoStartDate: undefined }], { startDate: '2026-01-01', strategy: 'minimum', extraMonthly: 0 });
-    expect(u.debts[0].notes.join()).toMatch(/unknown/);
-  });
-  it('flags non-amortising debt', () => {
-    const r = simulateDebts([{ ...card, minimumPayment: 5000 }], { startDate: '2026-01-01', strategy: 'minimum', extraMonthly: 0 });
-    expect(r.debts[0].neverPaysOff).toBe(true);
-  });
-  it('fixed instalments end', () => {
-    const b = acct({ id: 'b', type: 'bnpl', balance: 40000, minimumPayment: 10000, remainingInstalments: 4 });
-    const r = simulateDebts([b], { startDate: '2026-01-01', strategy: 'minimum', extraMonthly: 0 });
-    expect(r.debts[0].months).toBe(4);
-    expect(r.totalInterest).toBe(0);
-  });
-  it('solves required extra payment for a debt goal', () => {
-    const x = requiredExtraPerPaycheck(card, '2026-01-01', '2026-12-31', 0)!;
-    expect(x).toBeGreaterThan(0);
-    const monthly = Math.round((x * 26) / 12);
-    const sim = simulateDebts([card], { startDate: '2026-01-01', strategy: 'avalanche', extraMonthly: monthly });
-    expect(sim.debts[0].payoffDate! <= '2026-12-31').toBe(true);
-  });
-});
-
 describe('goals', () => {
   const paydays = paydaysBetween([salary()], new Map(), '2025-12-01', '2027-12-31');
   const fundAcct = acct({ id: 'sav', type: 'savings', balance: 300000 });
@@ -231,15 +61,26 @@ describe('goals', () => {
     expect(a.progress).toBe(100000);
     const b = analyseGoal(goal(), { ...ctx, funds: [{ ...funds[0], balance: 200000 }] });
     expect(b.progress).toBe(200000);
-    expect(b.requiredPerPaycheck).toBe(Math.ceil(160000 / 26));
+    expect(b.linked).toBe(true);
+    expect(b.calculatedPerPaycheck).toBe(Math.ceil(160000 / 26));
   });
-  it('behind schedule recalculates required contribution, keeps override', () => {
+  it('recalculates neutrally later in the year and keeps the user override', () => {
     const mid = { ...ctx, today: '2026-07-01' };
     const a = analyseGoal(goal({ contributionOverride: 1000 }), mid);
-    expect(a.behind).toBe(true);
-    expect(a.requiredPerPaycheck).toBe(Math.ceil(260000 / a.eligiblePaychecks));
+    expect(a.calculatedPerPaycheck).toBe(Math.ceil(260000 / a.eligiblePaydays.length));
     expect(a.contribution).toBe(1000);
-    expect(a.status).toBe('underfunded');
+    expect(Object.keys(a)).not.toContain('status');
+    expect(contributionOn(a, a.eligiblePaydays[0])).toBe(1000);
+    expect(contributionOn(a, '2027-02-05')).toBe(0);
+  });
+  it('unlinked goals use manual progress; no target date means no calculated amount', () => {
+    const a = analyseGoal(goal({ link: { kind: 'none' }, manualProgress: 50000, targetDate: undefined }), ctx);
+    expect(a.linked).toBe(false);
+    expect(a.progress).toBe(50000);
+    expect(a.calculatedPerPaycheck).toBeNull();
+    expect(a.contribution).toBe(0);
+    expect(a.milestones).toEqual([]);
+    expect(analyseGoal(goal({ link: { kind: 'none' }, targetDate: undefined, contributionOverride: 2500 }), ctx).contribution).toBe(2500);
   });
   it('dependencies activate and cycles are rejected', () => {
     const g2 = goal({ id: 'g2' });
@@ -263,7 +104,7 @@ describe('goals', () => {
     const c = acct({ id: 'cc', type: 'credit_card', balance: 300000, aprBps: 2000, minimumPayment: 10000 });
     const a = analyseGoal(goal({ type: 'debt_payoff', link: { kind: 'account', accountId: 'cc' }, startingAmount: 500000, targetAmount: 500000 }), { ...ctx, accounts: [c] });
     expect(a.progress).toBe(200000);
-    expect(a.requiredPerPaycheck).toBeGreaterThan(0);
+    expect(a.calculatedPerPaycheck).toBeGreaterThan(0);
   });
 });
 
@@ -297,10 +138,14 @@ describe('metrics', () => {
   it('virtual funds do not inflate assets and over-allocation is detected', () => {
     const accounts = [acct({ id: 'chk', type: 'checking', balance: 50000 }), acct({ id: 'sav', type: 'savings', balance: 100000 }), acct({ id: 'cc', type: 'credit_card', balance: -2000 })];
     const funds = [{ id: 'f', accountId: 'sav', name: 'f', balance: 80000, isEmergency: true, active: true }];
-    const m = computeMetrics({ accounts, funds, income: [salary()], expenses: [bill({ id: 'r', anchorDate: '2026-01-01', amount: 40000 })], includeDebtMinimumsInEssential: true, availableSpending: null });
+    const m = computeMetrics({ accounts, funds });
     expect(m.totalAssets).toBe(152000);
     expect(m.totalDebt).toBe(0);
-    expect(m.emergencyCoverageMonths).toBe(2);
+    // Retired in Revision 1.1: shown as unavailable, never estimated.
+    expect(m.emergencyCoverageMonths).toBeNull();
+    expect(m.debtToIncome).toBeNull();
+    expect(m.plannedMonthlyCashFlow).toBeNull();
+    expect(m.availableSpending).toBeNull();
     expect(overAllocatedAccounts(accounts, [{ ...funds[0], balance: 100001 }]).length).toBe(1);
   });
   it('ytd baseline discloses when no start-of-year snapshot', () => {
@@ -309,5 +154,115 @@ describe('metrics', () => {
     const r = ytdBaseline([snap('2026-03-01')], 2026);
     expect(r.exact).toBe(false);
     expect(r.disclosure).toMatch(/earliest/);
+  });
+});
+
+describe('paycheck allocations (Revision 1.1)', () => {
+  const paydays = paydaysBetween([salary()], new Map(), '2025-12-01', '2027-12-31');
+  const goal: FinancialGoal = {
+    id: 'g', name: 'Trip', type: 'custom', targetAmount: 52000, startingAmount: 0, startDate: '2025-12-31', targetDate: '2026-12-31',
+    period: 'annual', priority: 1, mandatory: false, link: { kind: 'none' }, status: 'active', createdAt: '',
+  };
+  const ga = analyseGoal(goal, { today: '2026-01-01', accounts: [], funds: [], deps: [], goals: [], paydays });
+  const alloc = (id: string, payday: string, amount: number, status: BudgetAllocation['status'] = 'planned'): BudgetAllocation => ({
+    id, kind: 'reward', name: `Reward: ${id}`, amount, date: payday, fundingPayday: payday, status, rewardId: 'r', createdAt: id,
+  } as BudgetAllocation);
+  const input = (allocations: BudgetAllocation[] = [], extra: Partial<Parameters<typeof paycheckPlan>[0]> = {}) => ({
+    today: '2026-01-01', incomeSchedules: [salary(), salary({ id: 'side', name: 'Side work', isPrimary: false, frequency: 'monthly', anchorDate: '2026-01-10', netAmount: 30000 })],
+    incomeOverrides: [], goals: [ga], allocations, ...extra,
+  });
+  it('shows the next three paychecks with scheduled, additional, goals and rewards', () => {
+    const rows = paycheckPlan(input([alloc('a1', '2026-01-02', 15000)]));
+    expect(rows.map((r) => r.payday)).toEqual(['2026-01-02', '2026-01-16', '2026-01-30']);
+    const r = rows[0];
+    expect(r.scheduledIncome).toBe(200000);
+    expect(r.additionalIncome).toBe(30000); // side work on the 10th falls in the 2–15 Jan period
+    expect(r.goalTotal).toBe(2000);
+    expect(r.rewardTotal).toBe(15000);
+    expect(r.unallocated).toBe(200000 + 30000 - 2000 - 15000);
+    expect(rows[1].additionalIncome).toBe(0);
+  });
+  it('excludes cancelled allocations and allows a negative result (shown neutrally)', () => {
+    const rows = paycheckPlan(input([alloc('big', '2026-01-16', 300000), alloc('gone', '2026-01-16', 5000, 'cancelled')]));
+    expect(rows[1].rewardTotal).toBe(300000);
+    expect(rows[1].unallocated).toBe(200000 - 2000 - 300000);
+    expect(rows[1].unallocated).toBeLessThan(0);
+  });
+  it('suggests the earliest paycheck with sufficient unallocated income only', () => {
+    const rows = paycheckPlan(input([alloc('big', '2026-01-02', 220000)]));
+    expect(earliestSufficientUnallocated(rows, 100000)).toBe('2026-01-16');
+    expect(earliestSufficientUnallocated(rows, 100000, 'big')).toBe('2026-01-02');
+    expect(earliestSufficientUnallocated(rows, 10_000_000)).toBeNull();
+  });
+  it('a not-received occurrence removes scheduled income; frozen plans keep their values', () => {
+    const rows = paycheckRows(input([], { incomeOverrides: [{ id: 'sal:2026-01-02', scheduleId: 'sal', originalDate: '2026-01-02', status: 'skipped' } as any] }), ['2026-01-02'], '2026-01-16');
+    expect(rows[0].scheduledIncome).toBe(0);
+    const plan = planFromRow(paycheckPlan(input())[0], '2026-01-03T00:00:00Z');
+    expect(plan.model).toBe('unallocated');
+    expect(plan.unallocated).toBe(plan.scheduledIncome! + plan.additionalIncome! - plan.goalTotal! - plan.rewardTotal!);
+  });
+});
+
+describe('achievement criteria (Revision 1.1)', () => {
+  const T0 = '2026-02-01T00:00:00.000Z';
+  const ev = (id: string, type: PointLedgerEvent['type'], points: number, createdAt: string, extra: Partial<PointLedgerEvent> = {}): PointLedgerEvent =>
+    ({ id, date: createdAt.slice(0, 10), createdAt, type, points, ...extra });
+  it('point targets count ordinary earning only, after activation', () => {
+    const ledger = [
+      ev('old', 'routine_award', 500, '2026-01-15T00:00:00Z'),
+      ev('r1', 'routine_award', 20, '2026-02-02T00:00:00Z'),
+      ev('m1', 'milestone_award', 30, '2026-02-03T00:00:00Z'),
+      ev('aw', 'achievement_award', 100, '2026-02-03T00:00:00Z'),
+      ev('cb', 'cycle_bonus', 100, '2026-02-03T00:00:00Z'),
+      ev('res', 'reward_reservation', 40, '2026-02-04T00:00:00Z'),
+      ev('rel', 'reservation_release', 40, '2026-02-05T00:00:00Z'),
+      ev('spend', 'reward_consumption', 40, '2026-02-05T00:00:00Z'),
+      ev('adj', 'correction', 999, '2026-02-05T00:00:00Z'),
+      ev('fix', 'correction', -5, '2026-02-06T00:00:00Z', { correctsEventId: 'r1' }),
+      ev('fixold', 'correction', -100, '2026-02-06T00:00:00Z', { correctsEventId: 'old' }),
+    ];
+    expect(pointsEarnedSince(ledger, T0)).toBe(20 + 30 - 5);
+  });
+
+  const def = (p: Partial<AchievementDefinition>): AchievementDefinition => ({ id: 'd', name: 'D', criteria: [], logic: 'all', reward: 10, createdAt: '', ...p });
+  const inst = (d: AchievementDefinition, p: Partial<AchievementInstance> = {}): AchievementInstance =>
+    ({ id: 'i', cycleId: 'c', definitionId: d.id, slot: 0, status: 'pending', snapshot: snapshotOf(d), activatedAt: T0, createdAt: '', ...p });
+  const proj = (id: string, done: boolean, completedAt?: string): Project =>
+    ({ id, name: id, status: done ? 'completed' : 'active', completedAt, completedDate: completedAt?.slice(0, 10) } as Project);
+  const ctx = (over: Partial<Parameters<typeof evaluateInstance>[1]> = {}) => ({ projects: [], milestones: [], goals: [], ledger: [], progress: [], ...over });
+
+  it('all selected projects: prior completions count, or require new ones', () => {
+    const d = def({ criteria: [{ id: 'c1', kind: 'projects', projectIds: ['p1', 'p2'] }] });
+    const c = ctx({ projects: [proj('p1', true, '2026-01-10T00:00:00Z'), proj('p2', true, '2026-02-10T00:00:00Z')] });
+    expect(evaluateInstance(inst(d), c).met).toBe(true);
+    const strict = evaluateInstance(inst(d, { reuse: { c1: 'require_new' } }), c);
+    expect(strict.met).toBe(false);
+    expect(strict.criteria[0].done).toBe(1);
+    expect(evaluateInstance(inst(d), ctx({ projects: [proj('p1', true, T0), proj('p2', false)] })).met).toBe(false);
+  });
+  it('milestones, goals and manual confirmation', () => {
+    const d = def({ criteria: [
+      { id: 'm', kind: 'milestones', milestoneIds: ['ms'] },
+      { id: 'g', kind: 'goals', goalIds: ['g'] },
+      { id: 'x', kind: 'manual', label: 'Ran a 10k' },
+    ] });
+    const base = ctx({ milestones: [{ id: 'ms', completed: true, completedAt: '2026-03-01T00:00:00Z' } as any], goals: [{ id: 'g', status: 'completed', completedAt: '2026-03-01T00:00:00Z' } as any] });
+    expect(evaluateInstance(inst(d), base).met).toBe(false);
+    const done = { ...base, progress: [{ id: 'i:x', instanceId: 'i', criterionId: 'x', confirmedAt: '' }] };
+    expect(evaluateInstance(inst(d), done).met).toBe(true);
+    expect(evaluateInstance(inst(def({ ...d, logic: 'any' })), base).met).toBe(true);
+  });
+  it('points criterion uses a fresh baseline per instance and ignores spending', () => {
+    const d = def({ criteria: [{ id: 'p', kind: 'points', points: 50 }] });
+    const ledger = [ev('a', 'routine_award', 40, '2026-02-02T00:00:00Z'), ev('b', 'routine_award', 10, '2026-02-03T00:00:00Z'), ev('s', 'reward_consumption', 50, '2026-02-04T00:00:00Z')];
+    expect(evaluateInstance(inst(d), ctx({ ledger })).met).toBe(true);
+    expect(evaluateInstance(inst(d, { activatedAt: '2026-02-02T12:00:00Z' }), ctx({ ledger })).met).toBe(false);
+  });
+  it('ten slots, replaced instances hidden', () => {
+    const d = def({});
+    const slots = slotInstances('c', [inst(d, { id: 'a', slot: 3, status: 'replaced' }), inst(d, { id: 'b', slot: 3 }), inst(d, { id: 'z', cycleId: 'other', slot: 1 })]);
+    expect(slots.length).toBe(10);
+    expect(slots[3]?.id).toBe('b');
+    expect(slots[1]).toBeUndefined();
   });
 });

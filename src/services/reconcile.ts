@@ -47,6 +47,17 @@ export function reconcile(b: Pick<BackupFile, 'tables'>): Reconciliation {
   }
   for (const s of rows('snapshots')) need(reviews.has(s.reviewId), `snapshot ${s.id} → review ${s.reviewId}`);
   for (const d of rows('goalDependencies')) need(goals.has(d.goalId) && goals.has(d.dependsOnGoalId), `goal dependency ${d.id}`);
+  // Revision 1.1 records
+  const subs = ids('subcategories'), defs = ids('achievementDefinitions'), cycles = ids('achievementCycles'), insts = ids('achievementInstances');
+  for (const r of rows('rewards')) if (r.subcategoryId) need(subs.has(r.subcategoryId), `reward ${r.id} → subcategory ${r.subcategoryId}`);
+  for (const i of rows('achievementInstances')) {
+    need(cycles.has(i.cycleId), `achievement ${i.id} → cycle ${i.cycleId}`);
+    need(defs.has(i.definitionId), `achievement ${i.id} → definition ${i.definitionId}`);
+  }
+  for (const p2 of rows('achievementProgress')) need(insts.has(p2.instanceId), `achievement progress ${p2.id} → ${p2.instanceId}`);
+  for (const e of rows('ledger')) if (e.achievementInstanceId) need(insts.has(e.achievementInstanceId), `ledger ${e.id} → achievement ${e.achievementInstanceId}`);
+  const activeCycles = rows('achievementCycles').filter((c) => c.status === 'active').length;
+  need(activeCycles <= 1, `${activeCycles} active achievement cycles`);
 
   return {
     counts,

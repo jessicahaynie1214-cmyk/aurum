@@ -6,8 +6,10 @@ import type * as T from '../domain/types';
 
 export async function saveGoal(g: T.FinancialGoal) {
   if (!g.name.trim()) throw new ValidationError('Goal name is required.');
-  if (!isISODate(g.startDate) || !isISODate(g.targetDate)) throw new ValidationError('Choose valid start and target dates.');
-  if (g.targetDate < g.startDate) throw new ValidationError('Target date must be after the start date.');
+  if (!isISODate(g.startDate)) throw new ValidationError('Choose a valid start date.');
+  if (g.targetDate !== undefined && !isISODate(g.targetDate)) throw new ValidationError('Choose a valid target date, or leave it empty.');
+  if (g.targetDate && g.targetDate < g.startDate) throw new ValidationError('Target date must be after the start date.');
+  if (g.manualProgress !== undefined && (!Number.isInteger(g.manualProgress) || g.manualProgress < 0)) throw new ValidationError('Progress must be zero or more.');
   if (!Number.isInteger(g.targetAmount) || g.targetAmount <= 0) throw new ValidationError('Target amount must be positive.');
   if (g.contributionOverride !== undefined && g.contributionOverride < 0) throw new ValidationError('Contribution cannot be negative.');
   await mutate(['goals'], async (w) => {
@@ -23,7 +25,22 @@ export async function setGoalStatus(id: string, status: T.FinancialGoal['status'
   await mutate(['goals'], async (w) => {
     const g = await db.goals.get(id);
     if (!g) return;
-    await w.put('goals', { ...g, status, completedDate: status === 'completed' ? date ?? g.completedDate : undefined });
+    await w.put('goals', {
+      ...g, status,
+      completedDate: status === 'completed' ? date ?? g.completedDate : undefined,
+      completedAt: status === 'completed' ? (g.status === 'completed' ? g.completedAt : nowIso()) : undefined,
+    });
+  });
+}
+
+/** Manual progress for a goal that is Not Linked. */
+export async function setManualProgress(id: string, amount: T.Cents) {
+  if (!Number.isInteger(amount) || amount < 0) throw new ValidationError('Progress must be zero or more.');
+  await mutate(['goals'], async (w) => {
+    const g = await db.goals.get(id);
+    if (!g) throw new ValidationError('Goal not found.');
+    if (g.link.kind !== 'none') throw new ValidationError('Linked goals update automatically from balances.');
+    await w.put('goals', { ...g, manualProgress: amount });
   });
 }
 

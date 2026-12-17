@@ -12,6 +12,10 @@ import type { Cents, EffortLevel, PointLedgerEvent, Reward, RewardReservation } 
  */
 
 const AWARD_TYPES = new Set(['routine_award', 'milestone_award', 'threshold_award', 'project_bonus']);
+/** Revision 1.1 awards: count toward earned/available points but never toward achievement point targets. */
+const ACHIEVEMENT_AWARD_TYPES = new Set(['achievement_award', 'cycle_bonus']);
+/** Ordinary earning events — the only ones that count toward an achievement's point target. */
+export const POINT_TARGET_TYPES: ReadonlySet<string> = AWARD_TYPES;
 
 export interface PointBalances {
   earned: number;
@@ -24,7 +28,7 @@ export interface PointBalances {
 export function pointBalances(events: PointLedgerEvent[]): PointBalances {
   let earned = 0, reserved = 0, spent = 0;
   for (const e of events) {
-    if (AWARD_TYPES.has(e.type)) earned += e.points;
+    if (AWARD_TYPES.has(e.type) || ACHIEVEMENT_AWARD_TYPES.has(e.type)) earned += e.points;
     else if (e.type === 'correction') earned += e.points;
     else if (e.type === 'reward_reservation') reserved += e.points;
     else if (e.type === 'reservation_release') reserved -= e.points;

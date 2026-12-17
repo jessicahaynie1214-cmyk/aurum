@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Ctx, type Route } from './context';
 import { useData, usePhone, usePlan, useSyncState, useToday } from './hooks';
 import { applyTheme } from './theme';
-import { Button, Modal, Toasts } from './components';
+import { Button, Modal, Toasts, toast } from './components';
+import { onLocalChange } from '../db/repo';
+import { evaluateAchievements } from '../services/achievements';
+import { CycleCelebration } from './modules/Achievements';
 import { formatMoney } from '../domain/money';
 import { isDemo, DB_MODE_KEY } from '../db/db';
 import { onUpdateReady, applyUpdate } from './pwa';
@@ -50,6 +53,21 @@ export function App() {
     return () => window.removeEventListener('hashchange', h);
   }, []);
   useEffect(() => onUpdateReady(setUpdate), []);
+  // Achievements are checked only after the user's own changes on this
+  // device: never on restore or sync download, so neither can award points.
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const run = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        evaluateAchievements().then((o) => {
+          for (const i of o.earned) toast(`Achievement earned: ${i.snapshot.name}${i.snapshot.reward > 0 ? ` (+${i.snapshot.reward} points)` : ''}`);
+        }).catch(() => { /* retried after the next change */ });
+      }, 250);
+    };
+    const off = onLocalChange(run);
+    return () => { off(); clearTimeout(t); };
+  }, []);
   useEffect(() => { if (data) applyTheme(data.settings.theme); }, [data?.settings.theme]);
   useEffect(() => { if (data) document.title = data.settings.appName || 'Aurum'; }, [data?.settings.appName]);
 
@@ -141,6 +159,7 @@ export function App() {
             Your data is stored on this device{sync && sync.phase !== 'disabled' ? ' and synchronised to your private Supabase project' : ''}. No analytics, advertising or tracking.
           </p>
         </Modal>
+        <CycleCelebration />
         <Toasts />
       </div>
     </Ctx.Provider>

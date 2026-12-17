@@ -62,7 +62,10 @@ export async function saveProject(p: T.Project, milestones: T.ProjectMilestone[]
     if (prev?.status === 'completed' && p.status !== 'completed') {
       // Reopening keeps the awarded bonus on record; it cannot be earned again.
     }
-    await w.put('projects', p);
+    await w.put('projects', {
+      ...p,
+      completedAt: p.status === 'completed' ? (prev?.status === 'completed' ? prev.completedAt ?? p.completedAt : nowIso()) : p.completedAt,
+    });
     const existing = await db.projectMilestones.where('projectId').equals(p.id).toArray();
     const keep = new Set(milestones.map((m) => m.id));
     for (const e of existing) {
@@ -71,7 +74,11 @@ export async function saveProject(p: T.Project, milestones: T.ProjectMilestone[]
       if (awarded) throw new ValidationError(`"${e.name}" has already awarded points and cannot be removed. Use a point correction instead if needed.`);
       await w.delete('projectMilestones', e.id);
     }
-    for (const m of milestones) await w.put('projectMilestones', { ...m, projectId: p.id });
+    for (const m of milestones) {
+      const before = existing.find((e) => e.id === m.id);
+      const completedAt = m.completed ? (before?.completed ? before.completedAt ?? m.completedAt : m.completedAt ?? nowIso()) : undefined;
+      await w.put('projectMilestones', { ...m, projectId: p.id, completedAt });
+    }
     if (p.method === 'percentage') await awardThresholds(w, p);
     if (p.status === 'completed') await awardBonus(w, p, p.completedDate ?? new Date().toISOString().slice(0, 10));
   });
@@ -101,11 +108,11 @@ async function awardThresholds(w: Writer, p: T.Project) {
   for (const m of ms.filter((x) => x.kind === 'threshold')) {
     const reached = p.progressPercent >= (m.thresholdPercent ?? 101);
     if (reached && !m.completed) {
-      await w.put('projectMilestones', { ...m, completed: true, completedDate: today });
+      await w.put('projectMilestones', { ...m, completed: true, completedDate: today, completedAt: nowIso() });
       await awardOnce(w, { date: today, type: 'threshold_award', points: m.points, projectId: p.id, milestoneId: m.id, dedupeKey: `threshold:${m.id}`, note: `${p.name}: ${m.thresholdPercent}%` });
     } else if (!reached && m.completed) {
       // Progress moved back: the threshold reopens, but its award is never repeated.
-      await w.put('projectMilestones', { ...m, completed: false, completedDate: undefined });
+      await w.put('projectMilestones', { ...m, completed: false, completedDate: undefined, completedAt: undefined });
     }
   }
 }
@@ -126,7 +133,10 @@ export async function setMilestoneCompleted(milestoneId: string, completed: bool
     const m = await db.projectMilestones.get(milestoneId);
     if (!m) throw new ValidationError('Milestone not found.');
     const p = await db.projects.get(m.projectId);
-    await w.put('projectMilestones', { ...m, completed, completedDate: completed ? date : undefined });
+    await w.put('projectMilestones', {
+      ...m, completed, completedDate: completed ? date : undefined,
+      completedAt: completed ? (m.completed ? m.completedAt : nowIso()) : undefined,
+    });
     let awarded = false;
     if (completed) {
       awarded = await awardOnce(w, { date, type: 'milestone_award', points: m.points, projectId: m.projectId, milestoneId: m.id, dedupeKey: `milestone:${m.id}`, note: `${p?.name ?? 'Project'}: ${m.name}` });
@@ -140,7 +150,10 @@ export async function setProjectStatus(projectId: string, status: T.ProjectStatu
   const r = await mutate(['projects', 'ledger', 'achievements'], async (w) => {
     const p = await db.projects.get(projectId);
     if (!p) throw new ValidationError('Project not found.');
-    const next = { ...p, status, completedDate: status === 'completed' ? date : p.completedDate };
+    const next = {
+      ...p, status, completedDate: status === 'completed' ? date : p.completedDate,
+      completedAt: status === 'completed' ? (p.status === 'completed' ? p.completedAt : nowIso()) : p.completedAt,
+    };
     await w.put('projects', next);
     const bonus = status === 'completed' ? await awardBonus(w, next, date) : false;
     return { bonus };

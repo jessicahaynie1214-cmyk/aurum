@@ -15,8 +15,47 @@ export const SYNCED_TABLES = [
   'expenseSchedules', 'expenseOccurrences', 'allocations', 'budgetPlans', 'checklistTemplates', 'checklistCompletions',
   'goals', 'goalDependencies', 'projects', 'projectMilestones', 'routineEntries', 'ledger', 'rewards', 'reservations',
   'achievements', 'images',
+  // Revision 1.1 (database version 2)
+  'subcategories', 'achievementDefinitions', 'achievementCycles', 'achievementInstances', 'achievementProgress',
 ] as const;
 export type SyncedTable = (typeof SYNCED_TABLES)[number];
+
+/** The synchronised tables of database version 1 (used by the version 2 upgrade). */
+const V1_SYNCED_TABLES = SYNCED_TABLES.slice(0, 24);
+
+/** Database version 1 schema (Aurum v1.0). Never edit: later versions only add. */
+export const V1_STORES: Record<string, string> = {
+  settings: 'id',
+  categories: 'id, order',
+  accounts: 'id, type, active',
+  funds: 'id, accountId',
+  reviews: 'id, status, effectiveDate',
+  snapshots: 'id, &reviewId, effectiveDate',
+  incomeSchedules: 'id',
+  incomeOccurrences: 'id, scheduleId',
+  expenseSchedules: 'id',
+  expenseOccurrences: 'id, scheduleId',
+  allocations: 'id, fundingPayday, status, rewardId',
+  budgetPlans: 'id, payday',
+  checklistTemplates: 'id, order',
+  checklistCompletions: 'id, reviewId',
+  goals: 'id, status',
+  goalDependencies: 'id, goalId, dependsOnGoalId',
+  projects: 'id, status',
+  projectMilestones: 'id, projectId',
+  routineEntries: 'id, date',
+  ledger: 'id, date, type, projectId, reservationId, &dedupeKey',
+  rewards: 'id',
+  reservations: 'id, rewardId, &allocationId, status',
+  achievements: 'id',
+  images: 'id',
+  outbox: 'key, seq, group',
+  shadow: 'key',
+  conflicts: 'key, status',
+  meta: 'key',
+  backups: 'id, createdAt',
+  recoveryData: 'id',
+};
 
 /** Tables whose records are append-only once written (never edited or deleted). */
 export const IMMUTABLE_TABLES: SyncedTable[] = ['ledger', 'snapshots', 'routineEntries'];
@@ -62,6 +101,11 @@ export class AurumDB extends Dexie {
   reservations!: Table<T.RewardReservation, string>;
   achievements!: Table<T.Achievement, string>;
   images!: Table<T.StoredImage, string>;
+  subcategories!: Table<T.Subcategory, string>;
+  achievementDefinitions!: Table<T.AchievementDefinition, string>;
+  achievementCycles!: Table<T.AchievementCycle, string>;
+  achievementInstances!: Table<T.AchievementInstance, string>;
+  achievementProgress!: Table<T.AchievementCriterionProgress, string>;
   // local-only
   outbox!: Table<OutboxEntry, string>;
   shadow!: Table<ShadowEntry, string>;
@@ -72,39 +116,29 @@ export class AurumDB extends Dexie {
 
   constructor(name: string) {
     super(name);
-    this.version(1).stores({
-      settings: 'id',
-      categories: 'id, order',
-      accounts: 'id, type, active',
-      funds: 'id, accountId',
-      reviews: 'id, status, effectiveDate',
-      snapshots: 'id, &reviewId, effectiveDate',
-      incomeSchedules: 'id',
-      incomeOccurrences: 'id, scheduleId',
-      expenseSchedules: 'id',
-      expenseOccurrences: 'id, scheduleId',
-      allocations: 'id, fundingPayday, status, rewardId',
-      budgetPlans: 'id, payday',
-      checklistTemplates: 'id, order',
-      checklistCompletions: 'id, reviewId',
-      goals: 'id, status',
-      goalDependencies: 'id, goalId, dependsOnGoalId',
-      projects: 'id, status',
-      projectMilestones: 'id, projectId',
-      routineEntries: 'id, date',
-      ledger: 'id, date, type, projectId, reservationId, &dedupeKey',
-      rewards: 'id',
-      reservations: 'id, rewardId, &allocationId, status',
-      achievements: 'id',
-      images: 'id',
-      outbox: 'key, seq, group',
-      shadow: 'key',
-      conflicts: 'key, status',
-      meta: 'key',
-      backups: 'id, createdAt',
-      recoveryData: 'id',
+    this.version(1).stores(V1_STORES);
+    // Revision 1.1. Purely additive: new tables only; no existing table, index or
+    // record is changed or removed. Before anything else, the upgrade stores a
+    // complete local recovery snapshot of the version 1 data.
+    this.version(2).stores({
+      subcategories: 'id, element, order',
+      achievementDefinitions: 'id',
+      achievementCycles: 'id, status, sequence',
+      achievementInstances: 'id, cycleId, definitionId, status',
+      achievementProgress: 'id, instanceId',
+    }).upgrade(async (tx) => {
+      const tables: Record<string, any[]> = {};
+      for (const t of V1_SYNCED_TABLES) tables[t] = await tx.table(t).toArray();
+      if (!tables.settings.length) return; // brand-new database: nothing to preserve
+      const json = JSON.stringify({ format: 'aurum-backup', formatVersion: 1, schemaVersion: 1, exportedAt: new Date().toISOString(), tables });
+      const id = `pre-migration-v2-${Date.now().toString(36)}`;
+      await tx.table('backups').add({ id, createdAt: new Date().toISOString(), kind: 'pre_migration', reason: 'Before upgrading to Revision 1.1 (automatic)', sizeBytes: json.length });
+      await tx.table('recoveryData').add({ id, json });
+      // Earlier app versions skipped records of tables they did not know while
+      // advancing the sync cursor. Re-read the shared dataset once from the
+      // start; records already held are recognised by revision and skipped.
+      await tx.table('meta').put({ key: 'sync.cursor', value: 0 });
     });
-    // Future migrations: this.version(2).stores({...}).upgrade(tx => ...)
   }
 }
 

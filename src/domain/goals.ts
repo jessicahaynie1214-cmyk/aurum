@@ -1,7 +1,5 @@
 import { quartersBetween } from './dates';
 import { ceilDiv, roundCents } from './money';
-import { requiredExtraPerPaycheck } from './debt';
-import type { GoalContributionSpec } from './forecast';
 import type { Cents, FinancialAccount, FinancialGoal, GoalDependency, GoalMilestone, ID, ISODate, SavingsFund } from './types';
 
 /**
@@ -86,24 +84,31 @@ export function prerequisitesMet(goal: FinancialGoal, deps: GoalDependency[], go
     .every((d) => goals.find((g) => g.id === d.dependsOnGoalId)?.status === 'completed');
 }
 
-export type FundingStatus = 'completed' | 'cancelled' | 'waiting' | 'on_track' | 'behind' | 'underfunded' | 'overdue' | 'no_paychecks' | 'unlinked' | 'at_risk' | 'unreachable';
-
+/**
+ * Revision 1.1: goal analysis is observational. There are no funding statuses
+ * (on track, behind, at risk, …) and no feasibility warnings. A goal is either
+ * Linked (progress read automatically from balances) or Not Linked (progress
+ * entered manually). The calculated contribution is a neutral straight line:
+ * remaining ÷ upcoming paychecks before the target date.
+ */
 export interface GoalAnalysis {
   goal: FinancialGoal;
-  progress: Cents | null;
+  linked: boolean;
+  progress: Cents;
   remaining: Cents;
   percent: number;
-  eligiblePaychecks: number;
-  requiredPerPaycheck: Cents | null;
+  /** Upcoming paydays (on/after today) within the goal window. */
+  eligiblePaydays: ISODate[];
+  /** Straight-line amount per paycheck; null when there is no target date or no paychecks remain. */
+  calculatedPerPaycheck: Cents | null;
+  /** Planned per paycheck: the user's own amount if set, else the calculated one. 0 when nothing is planned. */
   contribution: Cents;
-  overrideBelowRequired: boolean;
-  plannedToDate: Cents;
-  behind: boolean;
+  /** Prerequisite goals are complete. */
   active: boolean;
-  status: FundingStatus;
   milestones: GoalMilestone[];
-  notes: string[];
 }
+
+export const isLinked = (g: FinancialGoal) => g.link.kind !== 'none';
 
 export function analyseGoal(
   goal: FinancialGoal,
@@ -113,65 +118,31 @@ export function analyseGoal(
     funds: SavingsFund[];
     deps: GoalDependency[];
     goals: FinancialGoal[];
-    /** Paydays covering at least start..deadline (from the primary schedule). */
+    /** Paydays covering at least today..deadline (from the primary schedule). */
     paydays: ISODate[];
-    atRisk?: ID[];
   }
 ): GoalAnalysis {
-  const notes: string[] = [];
-  const progress = goalProgress(goal, ctx.accounts, ctx.funds);
+  const linked = isLinked(goal);
+  const progress = linked ? goalProgress(goal, ctx.accounts, ctx.funds) ?? 0 : goal.manualProgress ?? 0;
   const remaining = goalRemaining(goal, progress);
-  const percent = goal.targetAmount > 0 && progress !== null ? Math.min(100, Math.max(0, (progress / goal.targetAmount) * 100)) : 0;
-  const future = eligiblePaydays(ctx.paydays, ctx.today, goal.targetDate);
+  const percent = goal.targetAmount > 0 ? Math.min(100, Math.max(0, (progress / goal.targetAmount) * 100)) : 0;
+  const eligible = ctx.paydays.filter((p) => p >= ctx.today && p > goal.startDate && (!goal.targetDate || p <= goal.targetDate));
   const active = goal.status === 'active' && prerequisitesMet(goal, ctx.deps, ctx.goals);
-
-  let required: Cents | null = null;
-  if (goal.type === 'debt_payoff' && goal.link.kind === 'account') {
-    const acct = ctx.accounts.find((a) => a.id === (goal.link as { accountId: ID }).accountId);
-    if (acct) {
-      const targetDebt = goal.startingAmount - goal.targetAmount;
-      required = requiredExtraPerPaycheck(acct, ctx.today, goal.targetDate, Math.max(0, targetDebt));
-      notes.push('Debt contribution is an EXTRA payment above required payments, accounting for estimated interest.');
-      if (required === null) notes.push('Target cannot be reached by the deadline within modelled limits.');
-    }
-  } else if (future.length) {
-    required = ceilDiv(remaining, future.length);
-  } else if (remaining > 0) required = null;
-
-  const contribution = goal.contributionOverride ?? required ?? 0;
-  const overrideBelowRequired = goal.contributionOverride !== undefined && required !== null && goal.contributionOverride < required;
-
-  // Planned (original) trajectory: linear by paycheck count from start to deadline.
-  const allPaydays = ctx.paydays.filter((p) => p > goal.startDate && p <= goal.targetDate);
-  const elapsed = allPaydays.filter((p) => p <= ctx.today).length;
-  const totalNeeded = goal.type === 'debt_payoff' || (goal.link.kind === 'custom' && goal.link.mode === 'reduction')
-    ? goal.targetAmount
-    : goal.targetAmount - goal.startingAmount;
-  const baseline = goal.type === 'debt_payoff' || (goal.link.kind === 'custom' && goal.link.mode === 'reduction') ? 0 : goal.startingAmount;
-  const plannedToDate = allPaydays.length ? baseline + roundCents((totalNeeded * elapsed) / allPaydays.length) : baseline;
-  const behind = progress !== null && progress < plannedToDate && remaining > 0;
-
-  const milestones = quarterlyMilestones(goal, ctx.paydays, baseline, totalNeeded);
-
-  let status: FundingStatus;
-  if (goal.status === 'completed') status = 'completed';
-  else if (goal.status === 'cancelled') status = 'cancelled';
-  else if (goal.link.kind === 'none') status = 'unlinked';
-  else if (!active) status = 'waiting';
-  else if (remaining <= 0) status = 'on_track';
-  else if (goal.targetDate < ctx.today) status = 'overdue';
-  else if (goal.type === 'debt_payoff' && required === null) status = 'unreachable';
-  else if (!future.length) status = 'no_paychecks';
-  else if (ctx.atRisk?.includes(goal.id)) status = 'at_risk';
-  else if (overrideBelowRequired) status = 'underfunded';
-  else if (behind) status = 'behind';
-  else status = 'on_track';
-
+  const calculated = goal.targetDate && eligible.length ? ceilDiv(remaining, eligible.length) : null;
+  const planned = goal.contributionOverride ?? calculated ?? 0;
+  const reduction = goal.type === 'debt_payoff' || (goal.link.kind === 'custom' && goal.link.mode === 'reduction');
+  const baseline = reduction || !linked ? 0 : goal.startingAmount;
+  const totalNeeded = goal.targetAmount - baseline;
   return {
-    goal, progress, remaining, percent, eligiblePaychecks: future.length, requiredPerPaycheck: required,
-    contribution: active && remaining > 0 ? contribution : 0, overrideBelowRequired, plannedToDate, behind, active,
-    status, milestones, notes,
+    goal, linked, progress, remaining, percent, eligiblePaydays: eligible, calculatedPerPaycheck: calculated,
+    contribution: active && remaining > 0 ? planned : 0, active,
+    milestones: goal.targetDate ? quarterlyMilestones(goal, ctx.paydays, baseline, totalNeeded) : [],
   };
+}
+
+/** Planned contribution of one goal on one payday (0 when the payday is outside its window). */
+export function contributionOn(a: GoalAnalysis, payday: ISODate): Cents {
+  return a.contribution > 0 && a.eligiblePaydays.includes(payday) ? a.contribution : 0;
 }
 
 /**
@@ -180,40 +151,17 @@ export function analyseGoal(
  * date and deadline (goals need not begin on 1 January).
  */
 export function quarterlyMilestones(goal: FinancialGoal, paydays: ISODate[], baseline: Cents, totalNeeded: Cents): GoalMilestone[] {
-  const pays = paydays.filter((p) => p > goal.startDate && p <= goal.targetDate);
-  const quarters = quartersBetween(goal.startDate, goal.targetDate);
+  if (!goal.targetDate) return [];
+  const target = goal.targetDate;
+  const pays = paydays.filter((p) => p > goal.startDate && p <= target);
+  const quarters = quartersBetween(goal.startDate, target);
   if (!quarters.length) return [];
   return quarters.map((q, i) => {
-    const end = i === quarters.length - 1 ? goal.targetDate : q.end;
+    const end = i === quarters.length - 1 ? target : q.end;
     const count = pays.filter((p) => p <= end).length;
     const share = pays.length ? count / pays.length : (i + 1) / quarters.length;
     const planned = i === quarters.length - 1 ? baseline + totalNeeded : baseline + roundCents(totalNeeded * share);
     return { goalId: goal.id, label: q.key, quarterEnd: end, plannedCumulative: planned };
-  });
-}
-
-/** Contribution specs fed into the paycheck forecast. */
-export function contributionSpecs(analyses: GoalAnalysis[], accounts: FinancialAccount[]): GoalContributionSpec[] {
-  const out: GoalContributionSpec[] = [];
-  for (const a of analyses) {
-    if (!a.active || a.contribution <= 0) continue;
-    const g = a.goal;
-    const spec: GoalContributionSpec = {
-      goalId: g.id, name: g.name, perPaycheck: a.contribution, startDate: g.startDate, targetDate: g.targetDate, mandatory: g.mandatory,
-    };
-    if (g.link.kind === 'fund') spec.toFundId = g.link.fundId;
-    else if (g.link.kind === 'account') {
-      const acct = accounts.find((x) => x.id === (g.link as { accountId: ID }).accountId);
-      if (acct && g.type === 'debt_payoff') spec.debtAccountId = acct.id;
-      else spec.toAccountId = (g.link as { accountId: ID }).accountId;
-    } else continue; // custom goals contribute only via explicit schedules
-    out.push(spec);
-  }
-  // Funding priority: mandatory first, then numbered rank.
-  return out.sort((x, y) => {
-    const gx = analyses.find((a) => a.goal.id === x.goalId)!.goal;
-    const gy = analyses.find((a) => a.goal.id === y.goalId)!.goal;
-    return Number(gy.mandatory) - Number(gx.mandatory) || gx.priority - gy.priority;
   });
 }
 

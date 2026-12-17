@@ -113,7 +113,7 @@ describe('Grimoire points', () => {
 
 describe('Bazaar', () => {
   const reward = (p: Partial<Reward> = {}): Reward => ({ id: 'r1', name: 'Silk scarf', price: 6000, repeatable: false, retired: false, createdAt: '', ...p });
-  const alloc = (id = 'r1') => rewards.allocateReward({ rewardId: id, fundingPayday: '2026-01-02', fundingSource: 'cash' }, TODAY);
+  const alloc = (id = 'r1') => rewards.allocateReward({ rewardId: id, fundingPayday: '2026-01-02' }, TODAY);
 
   beforeEach(async () => { await seedFinance(); });
 
@@ -130,7 +130,7 @@ describe('Bazaar', () => {
     expect(await points()).toMatchObject({ available: 40, reserved: 60 });
     expect((await db.reservations.get(reservation.id))!.allocationId).toBe(allocation.id);
     const plan = buildPlan(await loadAll(), TODAY);
-    expect(plan.forecast.events.some((e) => e.sourceId === allocation.id && e.amount === 6000)).toBe(true);
+    expect(plan.paychecks[0].rewards.some((l) => l.allocationId === allocation.id && l.amount === 6000)).toBe(true);
     // all three records share one sync group
     const groups = new Set((await db.outbox.toArray()).filter((o) => ['allocations', 'reservations'].includes(o.tbl) || o.key.includes('ledger')).filter((o) => o.tbl !== 'ledger' || true).map((o) => o.group));
     expect(groups.size).toBeGreaterThanOrEqual(1);
@@ -159,7 +159,7 @@ describe('Bazaar', () => {
     await rewards.cancelAllocation(allocation.id, TODAY);
     expect(await points()).toMatchObject({ available: 100, reserved: 0 });
     const plan = buildPlan(await loadAll(), TODAY);
-    expect(plan.forecast.events.some((e) => e.sourceId === allocation.id)).toBe(false);
+    expect(plan.paychecks.some((r) => r.rewards.some((l) => l.allocationId === allocation.id))).toBe(false);
   });
   it('repeatable rewards become available again', async () => {
     await rewards.saveReward(reward({ repeatable: true }));
@@ -170,16 +170,27 @@ describe('Bazaar', () => {
     await alloc();
     expect((await points()).reserved).toBe(60);
   });
-  it('financially unaffordable rewards are refused even with points', async () => {
+  it('allocation validates points only; unallocated income may go negative and is shown, not blocked', async () => {
     await rewards.saveReward(reward({ price: 10_000_00 }));
     await game.addRoutinePoints({ date: TODAY, points: 20000 });
-    await expect(alloc()).rejects.toThrow(/Not financially affordable/);
-    expect((await points()).reserved).toBe(0);
+    const { allocation } = await alloc();
+    expect((await points()).reserved).toBe(10000);
+    const row = buildPlan(await loadAll(), TODAY).paychecks.find((r) => r.payday === '2026-01-02')!;
+    expect(row.rewardTotal).toBe(10_000_00);
+    expect(row.unallocated).toBe(row.scheduledIncome + row.additionalIncome - row.goalTotal - row.rewardTotal);
+    expect(row.unallocated).toBeLessThan(0);
+    // moving to another paycheck keeps the same reservation
+    const next = buildPlan(await loadAll(), TODAY).paychecks[1].payday;
+    await rewards.moveAllocation(allocation.id, next);
+    const plan = buildPlan(await loadAll(), TODAY);
+    expect(plan.paychecks.find((r) => r.payday === next)!.rewardTotal).toBe(10_000_00);
+    expect(await db.reservations.count()).toBe(1);
+    expect((await points()).reserved).toBe(10000);
   });
   it('a failure part-way through a mutation leaves nothing behind (atomic)', async () => {
     const before = await db.outbox.count();
     await expect(mutate(['allocations', 'reservations'], async (w) => {
-      await w.add('allocations', { id: 'x', kind: 'reward', name: 'x', fundingPayday: TODAY, date: TODAY, amount: 1, fundingSource: 'cash', status: 'planned', createdAt: '' });
+      await w.add('allocations', { id: 'x', kind: 'reward', name: 'x', fundingPayday: TODAY, date: TODAY, amount: 1, status: 'planned', createdAt: '' });
       throw new Error('boom');
     })).rejects.toThrow('boom');
     expect(await db.allocations.count()).toBe(0);

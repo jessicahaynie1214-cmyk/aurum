@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../context';
 import { Badge, Button, Callout, Card, DateInput, Empty, Money, MoneyInput, attempt, fmtDate, useConfirm } from '../components';
 import * as fin from '../../services/finance';
-import { ForecastView, ChecklistView } from '../modules/Oracle';
+import { ForecastView } from '../modules/Oracle';
 import { FundEditor } from '../modules/Treasury';
 import { accountTypeLabel } from '../util';
 import { overAllocatedAccounts } from '../../domain/metrics';
@@ -15,16 +15,13 @@ import type { SavingsFund } from '../../domain/types';
  * Finalising creates exactly one snapshot.
  */
 
-const STEPS = [
-  'Review date', 'Account balances', 'Savings funds', 'Debt check', 'Upcoming paychecks', 'Variable expenses & shortfalls',
-  'Budget checklist', 'Goals', 'Rewards', 'Finalise',
-] as const;
+const STEPS = ['Review date', 'Account balances', 'Savings funds', 'Upcoming paychecks', 'Goals', 'Rewards', 'Finalise'] as const;
 
 export function ReviewPage() {
   const { data, today, go } = useApp();
   const review = data.reviews.find((r) => r.id === data.settings.activeReviewId && r.status === 'in_progress');
   const storeKey = review ? `aurum.reviewStep.${review.id}` : '';
-  const [step, setStepState] = useState(() => (storeKey ? Number(sessionStorage.getItem(storeKey) ?? 0) : 0));
+  const [step, setStepState] = useState(() => Math.min(STEPS.length - 1, storeKey ? Number(sessionStorage.getItem(storeKey) ?? 0) || 0 : 0));
   const setStep = (n: number) => { setStepState(n); if (storeKey) sessionStorage.setItem(storeKey, String(n)); window.scrollTo({ top: 0 }); };
   const { ask, element } = useConfirm();
 
@@ -32,7 +29,7 @@ export function ReviewPage() {
     const last = [...data.reviews].filter((r) => r.status === 'finalised').sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate))[0];
     return (
       <div>
-        <div className="page-head"><div><h1><span className="sym">☿</span>Financial review</h1><p>Update balances, check the next paychecks and plan with confidence. Each finalised review saves one snapshot.</p></div></div>
+        <div className="page-head"><div><h1><span className="sym">☿</span>Financial review</h1><p>Update balances, look over the next paychecks and goals. Each finalised review saves one snapshot.</p></div></div>
         <Card>
           <Empty action={<Button variant="primary" onClick={() => attempt(() => fin.startReview(today))}>Begin financial review</Button>}>
             {last ? `Last review: ${fmtDate(last.effectiveDate)}.` : 'No reviews yet.'}
@@ -55,13 +52,10 @@ export function ReviewPage() {
         {step === 0 && <StepDate reviewId={review.id} date={review.effectiveDate} />}
         {step === 1 && <StepBalances reviewId={review.id} />}
         {step === 2 && <StepFunds reviewId={review.id} reviewed={review.reviewedFunds} />}
-        {step === 3 && <StepDebt />}
-        {step === 4 && <ForecastView />}
-        {step === 5 && <StepShortfalls />}
-        {step === 6 && <ChecklistView />}
-        {step === 7 && <StepGoals />}
-        {step === 8 && <StepRewards />}
-        {step === 9 && <StepFinalise reviewId={review.id} />}
+        {step === 3 && <ForecastView />}
+        {step === 4 && <StepGoals />}
+        {step === 5 && <StepRewards />}
+        {step === 6 && <StepFinalise reviewId={review.id} />}
       </div>
       <div className="row-between" style={{ marginTop: 16 }}>
         <Button disabled={step === 0} onClick={() => setStep(step - 1)}>← Back</Button>
@@ -76,7 +70,6 @@ function StepDate({ reviewId, date }: { reviewId: string; date: string }) {
   return (
     <Card title="When are these balances from?" subtitle="Usually today. Use an earlier date if you're recording balances you noted before.">
       <div style={{ maxWidth: 260 }}><DateInput value={date} onChange={(v) => v && attempt(() => fin.setReviewDate(reviewId, v))} ariaLabel="Review effective date" /></div>
-      <p className="muted small" style={{ marginTop: 8 }}>Income and expenses dated on or before this date are treated as already reflected in the balances, unless marked pending.</p>
     </Card>
   );
 }
@@ -120,7 +113,7 @@ function StepFunds({ reviewId, reviewed }: { reviewId: string; reviewed: boolean
   const funds = data.funds.filter((f) => f.active);
   return (
     <Card title="Savings funds" subtitle="Funds are labels on real account balances. They never add money.">
-      {over.map((o) => <Callout key={o.accountId} tone="bad" title={`${o.accountName} is over-allocated`}>Funds exceed the balance by {money(o.over)}. Reduce a fund before finalising.</Callout>)}
+      {over.map((o) => <Callout key={o.accountId} tone="info" title={`${o.accountName} is over-allocated`}>Funds exceed the balance by {money(o.over)}. Adjust a fund before finalising.</Callout>)}
       {funds.length ? <div className="list">{funds.map((f) => (
         <div key={f.id} className="list-item"><div className="grow"><strong>{f.name}</strong>{f.isEmergency && <Badge tone="info">Emergency</Badge>}<div className="muted small">in {data.accounts.find((a) => a.id === f.accountId)?.name}</div></div><Money c={f.balance} /><Button small onClick={() => setEditing(f)}>Adjust</Button></div>
       ))}</div> : <Empty>No savings funds.</Empty>}
@@ -132,49 +125,14 @@ function StepFunds({ reviewId, reviewed }: { reviewId: string; reviewed: boolean
   );
 }
 
-function StepDebt() {
-  const { data, plan, money } = useApp();
-  const debts = data.accounts.filter((a) => a.active && a.balance > 0 && ['credit_card', 'bnpl', 'personal_loan', 'car_loan'].includes(a.type));
-  return (
-    <Card title="Debt check" subtitle="Minimum payments are mandatory in every plan.">
-      {debts.length ? <div className="table-wrap"><table className="table"><thead><tr><th>Account</th><th className="num">Balance</th><th className="num">Minimum</th><th>Next payment</th><th>Promo</th></tr></thead>
-        <tbody>{debts.map((a) => (
-          <tr key={a.id}><td>{a.name}</td><td className="num">{money(a.balance)}</td><td className="num">{a.minimumPayment !== undefined ? money(a.minimumPayment) : <Badge tone="warn">Missing</Badge>}</td><td>{fmtDate(a.nextPaymentDate)}</td>
-            <td>{a.promoExpires ? <>{fmtDate(a.promoExpires)}{a.promoType === 'deferred' && <Badge tone="bad">Deferred interest</Badge>}</> : '—'}</td></tr>
-        ))}</tbody></table></div> : <Empty>No outstanding debt balances.</Empty>}
-      {plan.forecast.warnings.length > 0 && <Callout tone="warn">{plan.forecast.warnings.map((w, i) => <div key={i}>{w}</div>)}</Callout>}
-    </Card>
-  );
-}
-
-function StepShortfalls() {
-  const { plan, money } = useApp();
-  const f = plan.forecast;
-  return (
-    <div className="stack">
-      {f.missingVariables.length > 0 && <Callout tone="warn" title={`${f.missingVariables.length} variable expense${f.missingVariables.length === 1 ? '' : 's'} need amounts`}>Enter them from the Oracle's forecast (tap the item). Rewards can't be budgeted while essential amounts are missing.</Callout>}
-      {f.shortfalls.length === 0 && f.budgetShortfalls.length === 0 && <Callout tone="good" title="No shortfalls">Every dated balance and paycheck budget stays at or above your cushion.</Callout>}
-      {f.shortfalls.map((s, i) => (
-        <Card key={i} title={s.kind === 'negative' ? `Projected overdraft of ${money(s.amount)}` : `Below cushion by ${money(s.amount)}`} subtitle={`From ${fmtDate(s.startDate)} · lowest ${money(s.lowestBalance)} on ${fmtDate(s.lowestDate)}`}>
-          <h4>Contributing items</h4>
-          <ul className="small">{s.contributors.map((c, j) => <li key={j}>{c.label} — {money(c.amount)} on {fmtDate(c.date)}</li>)}</ul>
-          <h4>Options to consider (nothing is changed automatically)</h4>
-          <ul className="small">{s.suggestions.map((x, j) => <li key={j}>{x}</li>)}</ul>
-        </Card>
-      ))}
-      {f.budgetShortfalls.map((b) => <Callout key={b.periodKey} tone="bad" title={`${b.label} budget closes at ${money(b.closing)}`}>Planned spending in this paycheck exceeds what it can fund while keeping your cushion.</Callout>)}
-    </div>
-  );
-}
-
 function StepGoals() {
   const { plan, money, go } = useApp();
   const active = plan.goals.filter((g) => g.goal.status === 'active');
   return (
     <Card title="Goals" subtitle="Progress updates from linked balances. Financial goals never award points." actions={<Button small onClick={() => go('destiny')}>Open Destiny Map</Button>}>
       {active.length ? <div className="list">{active.map((a) => (
-        <div key={a.goal.id} className="list-item"><div className="grow"><strong>{a.goal.name}</strong><div className="muted small">{a.progress !== null ? `${money(a.progress)} of ${money(a.goal.targetAmount)}` : 'No linked progress'}</div></div>
-          <Badge tone={a.status === 'on_track' || a.status === 'completed' ? 'good' : ['behind', 'underfunded', 'overdue', 'at_risk', 'unreachable'].includes(a.status) ? 'warn' : 'neutral'}>{a.status.replace(/_/g, ' ')}</Badge>
+        <div key={a.goal.id} className="list-item"><div className="grow"><strong>{a.goal.name}</strong><div className="muted small">{`${money(a.progress)} of ${money(a.goal.targetAmount)}`}</div></div>
+          <Badge tone={a.linked ? 'info' : 'neutral'}>{a.linked ? 'Linked' : 'Not Linked'}</Badge>
           {a.contribution > 0 && <span className="num small">{money(a.contribution)}/paycheck</span>}</div>
       ))}</div> : <Empty>No active goals.</Empty>}
     </Card>
@@ -193,16 +151,15 @@ function StepRewards() {
 }
 
 function StepFinalise({ reviewId }: { reviewId: string }) {
-  const { data, today, go, money, plan } = useApp();
+  const { data, today, go } = useApp();
   const [check, setCheck] = useState<fin.FinaliseCheck | null>(null);
   useEffect(() => { fin.checkFinalise(reviewId).then(setCheck); }, [reviewId, data]);
   return (
     <Card title="Finalise review" subtitle="Saves one snapshot of every balance and metric, dated to the review.">
-      {check && !check.ok && <Callout tone="bad" title="Before finalising">{check.problems.map((p, i) => <div key={i}>{p}</div>)}</Callout>}
+      {check && !check.ok && <Callout tone="info" title="Before finalising">{check.problems.map((p, i) => <div key={i}>{p}</div>)}</Callout>}
       {check?.ok && <Callout tone="good" title="Ready">All accounts are confirmed.</Callout>}
-      <p className="small">Available spending this paycheck: <strong>{plan.forecast.affordabilityBlocked ? 'blocked — see warnings' : money(plan.forecast.availableSpending)}</strong></p>
       <Button variant="primary" disabled={!check?.ok} onClick={async () => { if (await attempt(() => fin.finaliseReview(reviewId, today), 'Review finalised · snapshot saved')) go('treasury', 'history'); }}>Finalise and save snapshot</Button>
-      <p className="muted tiny" style={{ marginTop: 8 }}>Snapshots are permanent. Completed paycheck budgets were frozen when the review began.</p>
+      <p className="muted tiny" style={{ marginTop: 8 }}>Snapshots are permanent. Paychecks that had arrived were recorded in Oracle → Completed when the review began.</p>
     </Card>
   );
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../context';
-import { Button, Callout, Card, attempt } from '../components';
+import { Button, Card, attempt } from '../components';
 import { saveFile } from '../util';
 import { PDF_TITLES, type PdfKind } from '../../services/reportTitles';
 
@@ -13,8 +13,7 @@ export function ReportsPage() {
     <div>
       <div className="page-head"><div><h1><span className="sym">⎙</span>Reports & exports</h1><p>Generated on this device. Nothing is uploaded.</p></div></div>
       <div className="stack">
-        {!plan.forecast.ok && <Callout tone="warn" title="Forecast incomplete">{plan.forecast.blockers.join(' ')} Forecast sections will be partial.</Callout>}
-        <Card title="Excel workbook" subtitle="Accounts, funds, snapshots, forecast, paycheck budgets, completed budgets, goals, projects, points ledger, rewards and an Assumptions sheet.">
+        <Card title="Excel workbook" subtitle="Accounts, funds, snapshots, the paycheck forecast, completed paycheck plans, goals, projects, points ledger, rewards and an Assumptions sheet.">
           <Button variant="primary" disabled={!!busy} onClick={() => run('xlsx', async () => {
             const { buildWorkbook } = await import('../../services/reports');
             await saveFile(await buildWorkbook(data, plan, today), `aurum-${stamp}.xlsx`);

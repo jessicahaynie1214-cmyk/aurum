@@ -91,7 +91,9 @@ export async function mutate<R>(tables: SyncedTable[], fn: (w: Writer) => Promis
   const scope = [...new Set(tables)].map(tableOf);
   try {
     const result = await db.transaction('rw', [...scope, db.outbox, ...extra], () => fn(w));
-    listeners.forEach((l) => { try { l(); } catch { /* ignore */ } });
+    // Only real writes notify listeners (sync push, achievement evaluation),
+    // so a no-op check cannot trigger another round of checks.
+    if (w.touched.length) listeners.forEach((l) => { try { l(); } catch { /* ignore */ } });
     return result;
   } catch (e) {
     if (e instanceof ValidationError) throw e;

@@ -5,7 +5,6 @@ import { buildPlan, loadAll, type DataSet, type Plan } from '../services/data';
 import { todayLocal } from '../domain/dates';
 import { onSyncState } from '../sync/manager';
 import type { SyncState } from '../sync/engine';
-import type { ForecastInput } from '../domain/forecast';
 
 /** All user data, live: re-renders whenever IndexedDB changes (local edits or sync). */
 export function useData(): DataSet | undefined {
@@ -21,8 +20,8 @@ export function useToday(): string {
   return t;
 }
 
-export function usePlan(data: DataSet | undefined, today: string, transform?: (i: ForecastInput) => ForecastInput): Plan | undefined {
-  return useMemo(() => (data ? buildPlan(data, today, transform) : undefined), [data, today, transform]);
+export function usePlan(data: DataSet | undefined, today: string): Plan | undefined {
+  return useMemo(() => (data ? buildPlan(data, today) : undefined), [data, today]);
 }
 
 export function useSyncState(): SyncState | null {

@@ -254,6 +254,16 @@ export interface BudgetPlan {
   outflows: Cents;
   closingCash: Cents;
   lines: BudgetPlanLine[];
+  /**
+   * Absent on plans frozen before Revision 1.1 (original cash-flow model; shown
+   * exactly as recorded). 'unallocated' = the simplified Revision 1.1 model.
+   */
+  model?: 'unallocated';
+  scheduledIncome?: Cents;
+  additionalIncome?: Cents;
+  goalTotal?: Cents;
+  rewardTotal?: Cents;
+  unallocated?: Cents;
   note?: string;
 }
 
@@ -292,14 +302,19 @@ export interface FinancialGoal {
   /** Progress measure at the goal's start (savings balance or starting debt). */
   startingAmount: Cents;
   startDate: ISODate;
-  targetDate: ISODate;
+  /** Optional since Revision 1.1. Without one, no contribution is calculated (a planned amount may still be set). */
+  targetDate?: ISODate;
   period: 'quarterly' | 'annual';
   priority: number;
   mandatory: boolean;
   link: GoalLink;
   contributionOverride?: Cents;
+  /** Progress entered by hand for goals that are Not Linked (Revision 1.1). */
+  manualProgress?: Cents;
   status: 'active' | 'completed' | 'cancelled';
   completedDate?: ISODate;
+  /** Exact time of completion (Revision 1.1; absent on older records). */
+  completedAt?: string;
   createdAt: string;
   notes?: string;
 }
@@ -334,6 +349,8 @@ export interface Project {
   progressPercent: number;
   status: ProjectStatus;
   completedDate?: ISODate;
+  /** Exact time of completion (Revision 1.1; absent on older records). */
+  completedAt?: string;
   createdAt: string;
 }
 
@@ -347,6 +364,8 @@ export interface ProjectMilestone {
   order: number;
   completed: boolean;
   completedDate?: ISODate;
+  /** Exact time of completion (Revision 1.1; absent on older records). */
+  completedAt?: string;
 }
 
 export interface RoutinePointEntry {
@@ -366,7 +385,11 @@ export type LedgerEventType =
   | 'correction'
   | 'reward_reservation'
   | 'reservation_release'
-  | 'reward_consumption';
+  | 'reward_consumption'
+  /** Revision 1.1: Individual Achievement Award (dedupeKey `achievement:<instanceId>`). */
+  | 'achievement_award'
+  /** Revision 1.1: Achievement Cycle Completion Bonus (dedupeKey `cycle-bonus:<cycleId>`). */
+  | 'cycle_bonus';
 
 export interface PointLedgerEvent {
   id: ID;
@@ -385,6 +408,8 @@ export interface PointLedgerEvent {
   reservationId?: ID;
   allocationId?: ID;
   correctsEventId?: ID;
+  achievementInstanceId?: ID;
+  cycleId?: ID;
   /** Unique key that makes one-time awards idempotent (e.g. `milestone:<id>`). */
   dedupeKey?: string;
   note?: string;
@@ -398,6 +423,8 @@ export interface Reward {
   imageId?: ID;
   imageUrl?: string;
   categoryId?: ID;
+  /** Optional Bazaar subcategory (Revision 1.1); must belong to the reward's element. */
+  subcategoryId?: ID;
   repeatable: boolean;
   /** One-time rewards are retired (hidden from the shop) once purchased. */
   retired: boolean;
@@ -416,6 +443,7 @@ export interface RewardReservation {
   resolvedAt?: string;
 }
 
+/** v1.0 achievement record. Preserved; migrated to an AchievementDefinition in Revision 1.1. */
 export interface Achievement {
   id: ID;
   name: string;
@@ -424,6 +452,118 @@ export interface Achievement {
   date?: ISODate;
   projectId?: ID;
   createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Revision 1.1: Bazaar subcategories
+// ---------------------------------------------------------------------------
+
+export interface Subcategory {
+  id: ID;
+  element: Element;
+  name: string;
+  order: number;
+}
+
+// ---------------------------------------------------------------------------
+// Revision 1.1: achievements and cycles
+// ---------------------------------------------------------------------------
+
+export type CriterionKind = 'projects' | 'milestones' | 'points' | 'goals' | 'manual';
+
+export interface AchievementCriterion {
+  /** Stable within its definition (and copied into instance snapshots). */
+  id: ID;
+  kind: CriterionKind;
+  projectIds?: ID[];
+  milestoneIds?: ID[];
+  /** Points to earn after the instance is activated (ordinary earning events only). */
+  points?: number;
+  goalIds?: ID[];
+  /** Manual criterion: what the user confirms. */
+  label?: string;
+}
+
+export type CriteriaLogic = 'all' | 'any';
+
+export interface AchievementDefinition {
+  id: ID;
+  name: string;
+  description?: string;
+  /** Uploaded badge (PNG/JPEG/WebP) in `images`. */
+  imageId?: ID;
+  /** Placeholder symbol when there is no badge image (e.g. a migrated v1.0 emoji). */
+  icon?: string;
+  criteria: AchievementCriterion[];
+  logic: CriteriaLogic;
+  /** Individual reward points (0 = none). */
+  reward: number;
+  createdAt: string;
+  /** Set when migrated from a v1.0 Achievement. */
+  legacyAchievementId?: ID;
+  legacyDate?: ISODate;
+  legacyProjectId?: ID;
+  archived?: boolean;
+}
+
+export type CycleStatus = 'draft' | 'active' | 'completed' | 'reset';
+
+export interface AchievementCycle {
+  id: ID;
+  name?: string;
+  sequence: number;
+  status: CycleStatus;
+  /** Bonus for this cycle, fixed when the cycle is created (never changed retroactively). */
+  bonus: number;
+  createdAt: string;
+  activatedAt?: string;
+  completedAt?: string;
+  resetAt?: string;
+  /** Ledger event of the completion bonus. */
+  bonusEventId?: ID;
+  /** The completion celebration was shown. */
+  celebrated?: boolean;
+}
+
+export type InstanceStatus = 'pending' | 'earned' | 'replaced' | 'void';
+export type PriorCompletionMode = 'count_prior' | 'require_new';
+
+/** Immutable copy of a definition taken when the instance is created. */
+export interface AchievementSnapshot {
+  name: string;
+  description?: string;
+  imageId?: ID;
+  icon?: string;
+  criteria: AchievementCriterion[];
+  logic: CriteriaLogic;
+  reward: number;
+}
+
+export interface AchievementInstance {
+  id: ID;
+  cycleId: ID;
+  definitionId: ID;
+  /** 0–9 */
+  slot: number;
+  status: InstanceStatus;
+  snapshot: AchievementSnapshot;
+  /** Point-target baseline: earning events recorded after this time count. Set on activation. */
+  activatedAt?: string;
+  /** Per criterion id: whether records already completed at activation count. Default count_prior. */
+  reuse?: Record<string, PriorCompletionMode>;
+  earnedAt?: string;
+  awardEventId?: ID;
+  replacedAt?: string;
+  replacedById?: ID;
+  createdAt: string;
+}
+
+/** Manual confirmation of one criterion of one instance (deterministic id `${instanceId}:${criterionId}`). */
+export interface AchievementCriterionProgress {
+  id: ID;
+  instanceId: ID;
+  criterionId: ID;
+  confirmedAt: string;
 }
 
 /** Product images are stored as compressed data URLs so they back up and synchronise with the record. */
@@ -437,7 +577,7 @@ export interface StoredImage {
 export interface BackupMetadata {
   id: ID;
   createdAt: string;
-  kind: 'auto' | 'manual_export' | 'pre_restore' | 'pre_sync';
+  kind: 'auto' | 'manual_export' | 'pre_restore' | 'pre_sync' | 'pre_migration';
   reason: string;
   sizeBytes: number;
 }
@@ -473,7 +613,9 @@ export interface ApplicationSettings {
   /** Points per $1 in thousandths (1000 = 1 point per dollar). */
   pointsPerDollarMilli: number;
   effortScale: EffortLevel[];
+  /** Retired in Revision 1.1 (kept for data preservation; not used). */
   cashCushion: Cents;
+  /** Retired in Revision 1.1 (kept for data preservation; not used). */
   debtStrategy: 'avalanche' | 'snowball' | 'custom';
   extraDebtMonthly: Cents;
   includeDebtMinimumsInEssential: boolean;
@@ -483,4 +625,11 @@ export interface ApplicationSettings {
   lastQuarterAcknowledged?: string;
   activeReviewId?: ID;
   createdAt: string;
+  // Revision 1.1 (optional so earlier records stay valid; defaults apply when absent)
+  /** First day of the Destiny weekly view: 0 = Sunday … 6 = Saturday. Default 0. */
+  weekStartsOn?: number;
+  /** Bonus for completing a ten-achievement cycle, copied into each new cycle. Default 100. */
+  defaultCycleBonus?: number;
+  /** Set once the default Bazaar subcategories were added, so deleted defaults are never re-added. */
+  subcategoriesSeeded?: boolean;
 }

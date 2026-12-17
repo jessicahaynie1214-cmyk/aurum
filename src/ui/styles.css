@@ -256,8 +256,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
 
 .reward-grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .reward { display: flex; flex-direction: column; gap: 10px; padding: 0; overflow: hidden; }
-.reward-img { aspect-ratio: 4 / 3; background: var(--surface-2); display: flex; align-items: center; justify-content: center; border-bottom: 1px solid var(--border-soft); overflow: hidden; }
-.reward-img img { width: 100%; height: 100%; object-fit: cover; }
+.reward-img { aspect-ratio: 1 / 1; width: 100%; background: var(--surface-2); display: flex; align-items: center; justify-content: center; padding: 8%; border-radius: 10px; overflow: hidden; box-sizing: border-box; }
+.reward-img img { width: 100%; height: 100%; object-fit: contain; object-position: center; display: block; }
 .reward-img .ph { font-size: 2.6rem; color: var(--accent-text); font-family: var(--font-serif); opacity: .7; }
 .reward-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .reward.locked .reward-img { filter: grayscale(.7) brightness(.8); }
@@ -351,4 +351,60 @@ details.explain summary { cursor: pointer; color: var(--accent-text); min-height
 .list-item.wrap { flex-wrap: wrap; }
 .setup .progress { margin-top: 4px; }
 .setup .progress > div { height: 100%; background: var(--accent); border-radius: 999px; transition: width .3s; }
-.reward-img[style] { aspect-ratio: auto; width: 100%; border-radius: var(--radius-sm); border-bottom: 0; }
+
+/* Revision 1.1 */
+.reward-grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+@media (max-width: 640px) { .reward-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.filter-bar { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+.filter-bar .chip { flex: 0 0 auto; white-space: nowrap; }
+.filter-bar.sub .chip { min-height: 36px; font-weight: 500; }
+.chip-n { opacity: .65; font-weight: 500; margin-left: 2px; font-size: .85em; }
+.el-chip.el-fire.active { background: var(--el-fire); border-color: var(--el-fire); }
+.el-chip.el-water.active { background: var(--el-water); border-color: var(--el-water); }
+.el-chip.el-air.active { background: var(--el-air); border-color: var(--el-air); }
+.el-chip.el-earth.active { background: var(--el-earth); border-color: var(--el-earth); }
+.paycheck-grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.flow-line.clickable { cursor: pointer; }
+.flow-line.clickable:hover { background: var(--surface-2); }
+.sub-section { padding: 10px 0 14px; border-top: 1px solid var(--border-soft); }
+.sub-section:first-of-type { border-top: 0; }
+.sub-section h4 { margin: 0; }
+.icon-btn:disabled { opacity: .35; cursor: default; }
+.period-nav { display: flex; align-items: center; gap: 10px; }
+.period-nav .grow { flex: 1; }
+.center { text-align: center; }
+
+/* ---- Revision 1.1: achievements & cycles ---- */
+.subnav { display: flex; flex-wrap: wrap; gap: 8px; }
+.badge-img { display: grid; place-items: center; aspect-ratio: 1 / 1; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border-soft); overflow: hidden; flex: none; }
+.badge-img img { width: 100%; height: 100%; object-fit: contain; padding: 6%; box-sizing: border-box; }
+.badge-sm { width: 36px; } .badge-md { width: 64px; } .badge-lg { width: 104px; }
+.badge-icon { font-size: 1.6em; line-height: 1; } .badge-sm .badge-icon { font-size: 1.05em; } .badge-lg .badge-icon { font-size: 2.6em; }
+.badge-img.earned { border-color: var(--accent); }
+.badge-img.muted img, .badge-img.muted .badge-icon { filter: grayscale(1); opacity: .45; }
+.cycle-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1023px) { .cycle-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .cycle-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.slot-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; min-width: 0; border-radius: var(--radius-sm); border: 1px solid var(--border-soft); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; text-align: center; }
+.slot-card .badge-img { width: min(72px, 70%); }
+.slot-card.earned { border-color: var(--accent); }
+.slot-card.void { opacity: .6; }
+.slot-card.empty { justify-content: center; min-height: 120px; color: var(--muted); border-style: dashed; cursor: default; }
+.slot-name { font-weight: 600; font-size: .9rem; overflow-wrap: anywhere; }
+.slot-meta { font-size: .78rem; color: var(--muted); }
+.slot-card.earned .slot-meta { color: var(--accent-text); }
+.draft-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+@media (max-width: 640px) { .draft-slots { grid-template-columns: minmax(0, 1fr); } }
+.draft-slot { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); min-width: 0; }
+.slot-n { width: 1.6em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.reuse { display: flex; flex-direction: column; gap: 6px; padding-left: 2.2em; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--gap); }
+.multi-pick { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; margin-top: 8px; }
+.multi-pick .pick { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; }
+.multi-pick .pick.on { background: var(--surface); }
+.celebrate { text-align: center; }
+.celebrate-badges, .mini-badges { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.mini-badges { justify-content: flex-start; }
+.celebrate-badges .badge-img { animation: aurum-glow 1.6s ease-out 1; }
+@keyframes aurum-glow { from { box-shadow: 0 0 0 0 var(--accent); } to { box-shadow: 0 0 0 10px transparent; } }
+.grow { flex: 1; min-width: 0; }

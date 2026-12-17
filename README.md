@@ -4,11 +4,13 @@ Aurum is a private, installable web app (PWA) that combines paycheck-based finan
 
 | Module | Purpose |
 |---|---|
-| **The Treasury** | Accounts (checking, savings, credit cards, buy-now-pay-later, personal and car loans), savings funds, financial reviews and snapshots, dashboard metrics, history charts, debt payoff forecasts |
-| **The Oracle** | Biweekly paycheck planner: next three paychecks, bills, variable expenses, reassignments, cushion, spending capacity, shortfall warnings, budget checklist, what-if scenarios, completed budget history |
-| **The Destiny Map** | Annual and quarterly financial goals with cumulative milestones, per-paycheck contributions, dependencies and quarter rollover. Financial goals never award points. |
-| **The Grimoire** | Points for routines and projects (milestones or percentage thresholds), corrections, achievements, and a permanent points ledger. No habits, streaks or penalties. |
-| **The Bazaar** | Rewards priced in points (default 1 point per $1, rounded up). A reward needs enough points **and** room in a paycheck budget. |
+| **The Treasury** | Accounts (checking, savings, credit cards, buy-now-pay-later, personal and car loans), balances, savings funds, financial reviews and snapshots, total debt and debt-reduction history |
+| **The Oracle** | Paycheck allocations: the next three paychecks with scheduled income, additional income, goal contributions, budgeted rewards and **Unallocated Income**; income schedules and per-paycheck overrides; completed paycheck history |
+| **The Destiny Map** | Weekly View, Quarterly View, All Goals and Achieved. Goals are *Linked* (progress read from balances) or *Not Linked* (progress entered by you); target dates are optional. Financial goals never award points. |
+| **The Grimoire** | Routine Points, Projects (milestones or percentage thresholds), the permanent points Ledger, **Achievements** (a library of achievements and ten-achievement cycles with an optional completion bonus) and Completed projects. No habits, streaks, levels or penalties. |
+| **The Bazaar** | Rewards organised by element and optional subcategory, priced in points (default 1 point per $1, rounded up). Budgeting a reward reserves its points and places its price in the paycheck you choose. |
+
+**Revision 1.1** (December 2026) simplified the finance modules and added subcategories and achievement cycles. It was applied to existing data with a non-destructive migration; see [§3.9](#39-upgrading-to-revision-11) and [§13](#13-revision-11-changes).
 
 Nothing financial is pre-filled. Aurum starts empty, and demo data lives in a separate database.
 
@@ -28,6 +30,7 @@ Nothing financial is pre-filled. Aurum starts empty, and demo data lives in a se
 10. [Tests](#10-tests)
 11. [Known limitations](#11-known-limitations)
 12. [Privacy and security](#12-privacy-and-security)
+13. [Revision 1.1 changes](#13-revision-11-changes)
 
 ---
 
@@ -134,6 +137,14 @@ On each additional device:
 - Free Supabase projects **pause after a period of inactivity** (currently about one week without requests). Sync then reports an error. Open the Supabase dashboard and click **Restore project**. Local data on each device is unaffected.
 - The free tier's database size limit is far beyond Aurum's needs. Uploaded reward images are stored compressed (about 640 px).
 
+### 3.9 Upgrading to Revision 1.1
+
+If sync was set up with v1.0, run the second script **once, before** updating the app on your devices:
+
+1. Supabase dashboard → **SQL Editor → New query**.
+2. Paste the entire contents of [`supabase/migrations/0002_revision_1_1.sql`](supabase/migrations/0002_revision_1_1.sql) and click **Run**. It changes rules only (no data): achievement awards and cycle bonuses count in the server's point balance, and at most one achievement cycle can be active. Running it again is harmless.
+3. Then open Aurum on each device and tap **Update now**. On first start the app saves a local recovery snapshot ("Before app upgrade" under Backup & recovery), adds the new tables, seeds the default Bazaar subcategories once, and re-reads the shared dataset from the server.
+
 ---
 
 ## 4. Installing on iPad, Android and desktop
@@ -166,7 +177,7 @@ Browser storage can be cleared by the browser or the user, or lost with the devi
 ```
 src/
   domain/        Pure, deterministic calculations (no I/O): dates, money, schedules,
-                 forecast, debt simulation, goals, points, metrics, types
+                 paychecks (Unallocated Income), goals, points, achievements, metrics, types
   db/            Dexie (IndexedDB) schema, atomic writer with immutability rules + sync outbox
   services/      Use-cases: finance, goals, game (Grimoire), rewards (Bazaar), settings,
                  backup, recovery, reports (xlsx/pdf), demo data, data loading/plan building
@@ -175,6 +186,7 @@ src/
                  pages (Review, Settings, Sync, Backup, Reports, Setup), theme, PWA update
 supabase/
   migrations/    0001_aurum_sync.sql — tables, RLS, validated write functions
+                 0002_revision_1_1.sql — achievement points, one active cycle
   tests/         SQL security & integrity tests (run against PostgreSQL)
 e2e/             Browser end-to-end checks (Playwright) against the production build
 ```
@@ -185,7 +197,7 @@ e2e/             Browser end-to-end checks (Playwright) against the production b
 - **Immutable records**: point-ledger events, snapshots and routine entries cannot be edited or deleted. Mistakes are fixed with correction events.
 - **Money** is stored as integer cents and rates as basis points. Dates are local calendar dates (`YYYY-MM-DD`), with arithmetic on UTC day numbers, so time zones and daylight saving cannot shift a day.
 - **Demo data** lives in a separate IndexedDB database (`aurum-demo`) and is never synced.
-- **Routing**: hash-based (`#/oracle/whatif`), so the app works from any sub-path and offline.
+- **Routing**: hash-based (`#/grimoire/achievements`), so the app works from any sub-path and offline.
 
 ---
 
@@ -217,7 +229,7 @@ e2e/             Browser end-to-end checks (Playwright) against the production b
 
 ## 8. Database schema
 
-**Local (IndexedDB, Dexie v1)**: one table per entity. The synced entities are `settings`, `categories`, `accounts`, `funds`, `reviews`, `snapshots` (unique `reviewId`), `incomeSchedules`, `incomeOccurrences`, `expenseSchedules`, `expenseOccurrences`, `allocations`, `budgetPlans`, `checklistTemplates`, `checklistCompletions`, `goals`, `goalDependencies`, `projects`, `projectMilestones`, `routineEntries`, `ledger` (unique `dedupeKey`), `rewards`, `reservations` (unique `allocationId`), `achievements` and `images`. Device-only tables are `outbox`, `shadow`, `conflicts`, `meta`, `backups` and `recoveryData`. Entity fields are documented in `src/domain/types.ts`.
+**Local (IndexedDB, Dexie v2)**: one table per entity. The synced entities are `settings`, `categories`, `accounts`, `funds`, `reviews`, `snapshots` (unique `reviewId`), `incomeSchedules`, `incomeOccurrences`, `expenseSchedules`, `expenseOccurrences`, `allocations`, `budgetPlans`, `checklistTemplates`, `checklistCompletions`, `goals`, `goalDependencies`, `projects`, `projectMilestones`, `routineEntries`, `ledger` (unique `dedupeKey`), `rewards`, `reservations` (unique `allocationId`), `achievements` and `images`; version 2 (Revision 1.1) **added** `subcategories`, `achievementDefinitions`, `achievementCycles`, `achievementInstances` and `achievementProgress` without changing any version-1 table. Retired v1.0 records (expense schedules, checklists, debt-plan fields, legacy achievements) are kept and exported but no longer used. Device-only tables are `outbox`, `shadow`, `conflicts`, `meta`, `backups` and `recoveryData`. Entity fields are documented in `src/domain/types.ts`.
 
 **Remote (Supabase / PostgreSQL)**, from `supabase/migrations/0001_aurum_sync.sql`:
 
@@ -231,7 +243,8 @@ e2e/             Browser end-to-end checks (Playwright) against the production b
 | `sync_info()` | Owner, epoch, max revision and record count |
 | `push_changes(device, changes)` | The only write path. Validates, deduplicates, checks points, applies groups atomically. |
 | `reset_dataset()` | Owner-only. Clears records and increments the epoch. |
-| `available_points(user)` | Internal. Not executable by clients. |
+| `available_points(user)` | Internal. Not executable by clients. Since 0002 it also counts `achievement_award` and `cycle_bonus` events. |
+| `records_one_active_cycle` (0002) | Unique partial index: at most one `achievementCycles` record with status `active` |
 
 ---
 
@@ -243,35 +256,21 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 
 **Pay periods**: the primary salary repeats every 14 days from an anchor payday (any real past or future payday). Each paycheck funds the period up to the day before the next payday. Overrides change one occurrence's amount or date, or skip it. Bonuses and one-off income are separate schedules.
 
-**Forecast window**: from the cash balance date (the earliest balance date of the operating-cash accounts) through the current partial period plus the next **three** paychecks.
+**Unallocated Income** (per paycheck): `scheduled income + additional income − goal contributions − budgeted rewards`. These are the only deductions: expenses, bills and ordinary debt payments are not tracked. A debt-payoff goal's planned contribution counts once, as a goal contribution. The result can be negative and is shown neutrally. It is never described as available, safe or affordable money.
 
-**Reflection rule** (avoids double counting): income or expenses dated on or before the balance date are treated as already reflected in the balance, unless the occurrence is marked **pending**.
+**Paycheck periods**: a paycheck covers its payday up to the day before the next payday. Primary pay on the payday is *scheduled income*; other income dated in the period (bonuses, side income) is *additional income*. Income between today and the first payday counts with the first paycheck. A "not received" override removes that occurrence.
 
-**Cash pool**: checking accounts (and savings accounts you explicitly include). Savings funds are labels inside real balances. They never add money and can never exceed their account's balance.
+**Rewards in paychecks**: budgeting a reward checks **points only**. You choose the paycheck; the app may suggest the earliest paycheck with *sufficient unallocated income*, nothing more. Moving a reward to another paycheck keeps its reservation.
 
-**Due date vs funding paycheck**: an expense can be reassigned to an earlier paycheck. Budget totals then use the funding paycheck, while the dated balance check uses the actual payment date. A warning appears if you fund something from a paycheck that arrives after its due date.
+**Completed paycheck plans** keep the values recorded at the time. Plans from v1.0 are shown in their original format.
 
-**Per-period formula**: `closing = opening + income − fixed − variable − debt payments − savings transfers − goal contributions − other allocations − rewards − card repayments`. Each period's closing balance becomes the next period's opening balance.
+**Metrics**: total debt (sum of balances owed), cash, savings and net worth from balances; debt reduction from snapshots. *Year-to-date* compares with the latest snapshot on or before 1 January (or the earliest of the year, disclosed). Debt-to-income, emergency coverage and cash flow need inputs Aurum no longer tracks and are shown as unavailable for new snapshots.
 
-**Spending capacity**: `max(0, min(lowest dated balance from the period start, lowest budget closing from this period onward) − cushion)`. It is cumulative, so it never allows spending that a later paycheck would need. It is blocked while essential variable amounts are missing.
+**Goals**: the planned contribution per paycheck is your own amount when set; otherwise remaining ÷ paychecks left before the target date (none without a target date), once prerequisites are complete. Quarterly milestones are cumulative. Progress is read from the linked balance, or entered manually for goals that are not linked. A savings balance can be used by only one goal at a time. Financial goals never award points. The Weekly View uses real calendar weeks (Sunday to Saturday by default; Settings → Schedule).
 
-**Shortfalls**: any dated balance or period closing below zero or below the cushion produces a warning with the amount, date, contributing items and suggestions. Suggestions are never applied automatically and never include skipping mandatory debt payments.
+**Achievements**: an achievement is earned when ALL (or ANY, as chosen) of its criteria are met: all selected projects completed, all selected milestones completed, selected goals achieved, N points earned since the cycle was activated, or your own confirmation. *Points since activation* counts only routine, milestone, threshold and project-completion points (and corrections to those); spending, refunds, reservation releases, achievement awards and cycle bonuses never count, and each cycle starts a fresh count. For records already complete before activation you choose per criterion: count them, require new completions, or link different records. Each achievement's reward is a ledger event with key `achievement:<instance>`, and each cycle bonus `cycle-bonus:<cycle>`; both keys are unique locally and on the server, so nothing is awarded twice by refreshing, reopening, restoring or syncing. Achievements are checked only after your own changes on a device, never during a restore or a sync download.
 
-**Credit-card purchases**: the purchase adds to the card's debt, not to spending money. Repayment is scheduled as repay by the next due date, a number of paycheck instalments, or immediately. Interest is estimated only if the card already carries a balance past its grace period. Available credit is never treated as cash.
-
-**Debt forecasts**: monthly simulation. Interest uses the account's method (daily compounding at APR/365, simple daily, or monthly at APR/12). Promotional APRs apply until expiry. For **deferred-interest** promotions, the retroactive charge is estimated from the promotion start date or from accrued interest you enter, and it is flagged as an estimate. Strategies: avalanche (highest APR first), snowball (smallest balance first), custom priority, and minimum-only. Required payments are always made first. Extra money and freed-up payments roll over in strategy order. Fixed-instalment loans follow their remaining instalments.
-
-**Metrics**:
-
-- *Total debt*: the sum of debt balances owed.
-- *Emergency coverage*: emergency-fund balance ÷ essential monthly expenses (optionally including debt minimums).
-- *Debt-to-income*: required monthly debt payments ÷ **gross** monthly income.
-- *Planned monthly cash flow*: monthly-equivalent net income − expenses − debt minimums. It is estimated from schedules, not from transactions.
-- *Year-to-date*: compared with the latest snapshot on or before 1 January. If there is none, the earliest snapshot of the year is used, and the app says so.
-
-**Goals**: contribution per paycheck = remaining amount ÷ eligible paychecks before the deadline (after prerequisites are complete). Quarterly milestones are cumulative. If you fall behind, the requirement is recalculated from the remaining paychecks. Manual overrides are kept, with a warning when they are below the requirement. A savings balance can be used by only one goal at a time. Debt goals include projected interest. Financial goals never award points.
-
-**Points**: `available = awards + corrections − reservations + releases`. A purchase converts a reservation into spending without deducting the points a second time. Corrections require a note.
+**Points**: `available = awards (including achievement awards and cycle bonuses) + corrections − reservations + releases`. A purchase converts a reservation into spending without deducting the points a second time. Corrections require a note.
 
 ---
 
@@ -279,12 +278,14 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 
 | Suite | Command | What it covers |
 |---|---|---|
-| Domain (34) | `npm test` | Dates, month clamping and quarters, money parsing and rounding, biweekly schedules and overrides, the reflection rule, reassignment, forecast formula and carry-forward, capacity, shortfalls, card purchases, debt interest and promotions, deferred interest, strategies, goals and milestones, cycles, points |
-| Services (24) | `npm test` | Atomic writes, one snapshot per review, immutable ledger, award-once semantics, reservations, purchase and cancel, price revision, negative balances, backup validation and restore |
-| Sync engine (10) | `npm test` | Two simulated devices against an in-memory server with the same contract as Supabase: upload and download, offline queue and reconnection, financial conflicts not overwritten, field merge, duplicate award prevention, offline overspend rejection, one snapshot per review, deletions, dataset replacement, pending edits protected |
-| Extras (8) | `npm test` | Settings validation, built-in categories, empty first run, xlsx worksheets, PDF generation, demo isolation, restore clears sync bookkeeping |
-| SQL (27 checks) | `bash supabase/tests/run.sh` (needs local PostgreSQL) | Owner claim and denial of a second account, no direct table writes, RLS isolation, anon denial, base-revision conflicts, duplicate ledger rejection, idempotent resend, immutability, server-side point validation, atomic group rejection, cross-device overspend, one reservation per allocation, one snapshot per review, epoch reset, migration idempotency |
-| End-to-end (34 checks) | `npm run build && npm run test:e2e` | Setup wizard, accounts with debt fields, forecast, points and project milestones (awarded once), reward budget, purchase and balances, review with exactly one snapshot, Excel and PDF downloads, backup file, persistence across reload, **offline load and offline edits**, iPad portrait and landscape and phone layouts, touch-target size, no horizontal overflow, PWA manifest, **no external network requests**, demo isolation, privileged-key rejection |
+| Domain (26) | `npm test` | Dates, money, biweekly schedules and overrides, Unallocated Income per paycheck (negative allowed, cancelled rewards excluded, not-received income), sufficient-unallocated suggestion, frozen plans, Linked and Not Linked goals, optional target dates, dependencies, milestones, points, metrics marked unavailable, achievement criteria (point targets, prior completions, ALL/ANY, slots) |
+| Services (24) | `npm test` | Atomic writes, one snapshot per review, immutable ledger, award-once semantics, points-only reservations, purchase, cancel and move, price revision, negative balances, backup validation and restore |
+| Revision 1.1 (18) | `npm test` | Subcategory seeding once (idempotent, deleted defaults not re-added, same-name reuse), legacy achievements copied without awards, subcategory create/rename/reorder/delete with reassignment, cycles: ten slots, one active, award once, 9 earned = no bonus, 10th = bonus once, per-cycle bonus never retroactive, replace and reset, edits never change history, viewing/copying awards nothing, fresh points baseline, spending ignored, reuse choices, backup round-trip, restore awards nothing |
+| Migration (1 + 1 optional) | `npm test` | A genuine version-1 IndexedDB database upgraded by the current code: every version-1 record byte-for-byte unchanged, settings gain only the migration markers, recovery snapshot taken, sync re-read. With `AURUM_BACKUP=/path/to/backup.json` the same check runs on a real backup (isolated, prints aggregates only) |
+| Sync engine (12) | `npm test` | Two simulated devices against an in-memory server with the same contract as Supabase, including the same achievement earned offline on two devices (awarded once, bonus once) and two devices activating different cycles (one stays active) |
+| Extras (8) | `npm test` | Settings validation, categories, empty first run, xlsx worksheets (including Achievements and Cycles), PDF generation, demo isolation, restore clears sync bookkeeping |
+| SQL | `bash supabase/tests/run.sh` (needs local PostgreSQL) | v1.0 checks (owner claim, RLS, no direct writes, conflicts, duplicates, immutability, server-side points, atomic groups, epoch reset) plus 0002: achievement points counted, one active cycle, rules-only migration, idempotency |
+| End-to-end (59 checks + 15 optional) | `npm run build && npm run test:e2e` | Setup, Oracle wording and tabs, Destiny and Grimoire tab order, points and milestones, points-only reward budgeting, purchase, a full ten-achievement cycle in the browser (award once, bonus once, reload awards nothing, 5 × 2 grid, muted/full-colour badges), review with one snapshot, exports, backup with new tables, offline use, layouts, square reward images, no external requests. With `AURUM_BACKUP` set, a real v1.0 backup is written into a version-1 browser database, upgraded and every module rendered (numbers only, no screenshots) |
 
 ---
 
@@ -297,7 +298,7 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 - Reports and forecasts are estimates based on the schedules and balances you enter. Aurum has no bank connection and no transaction register by design.
 - Single currency per dataset.
 - Deferred-interest charges are estimates unless you enter the accrued amount from a statement.
-- Images from external URLs are loaded by your browser when shown, and may break if the site removes them. Uploaded images are more reliable.
+- An image web address is used only when a reward has no uploaded image; it is then loaded by your browser when shown, and may break if the site removes them. Uploaded images are more reliable.
 - Uploading a reward image on one device syncs it as a compressed data URL, which adds a little to sync traffic.
 
 ---
@@ -309,3 +310,14 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 - The browser holds only the public anon or publishable key and the owner's session (stored in local storage by `supabase-js`). Row Level Security plus owner-only functions mean the anon key alone cannot read or write anything.
 - Public registration should be disabled after the owner account exists (§3.5). Even if it is left on, `claim_owner()` gives no access to later accounts.
 - No credentials or personal financial information are embedded in the source code.
+
+---
+
+## 13. Revision 1.1 changes
+
+- **Data preserved.** The upgrade adds tables only. Nothing is reset, reseeded or deleted. Retired features (expenses, checklists, what-if, debt plan and strategy, cash cushion, DTI, emergency coverage, cash flow) are removed from screens and calculations, but their records stay in the database and in backups.
+- **Before migrating**, the app stores a local recovery snapshot of the version-1 data ("Before app upgrade"), which is never pruned automatically.
+- **Defaults added once**: 34 Bazaar subcategories (Fire 9, Water 9, Air 10, Earth 6). Existing rewards are not guessed into subcategories; assign them in the Bazaar or Settings → Categories.
+- **Legacy achievements** become library achievements with a manual criterion and no reward. They are placed in no cycle and award nothing.
+- **Editable defaults**: default cycle bonus (100 points; Settings → Points), week start (Sunday; Settings → Schedule), subcategories (Settings → Categories).
+- **Server**: run `0002_revision_1_1.sql` once (§3.9) before updating.

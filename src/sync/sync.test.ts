@@ -6,6 +6,7 @@ import { SyncEngine } from './engine';
 import * as fin from '../services/finance';
 import * as game from '../services/game';
 import * as rewards from '../services/rewards';
+import * as ach from '../services/achievements';
 import { pointBalances } from '../domain/points';
 import { canonical } from './remote';
 import { SYNCED_TABLES, tableOf } from '../db/db';
@@ -128,8 +129,8 @@ describe('cross-device synchronisation', () => {
   it('offline reward allocations stay provisional and cannot overspend shared points', async () => {
     const { server, ipad, phone } = await twoDevices();
     server.online = false;
-    const a1 = await ipad.run(() => rewards.allocateReward({ rewardId: 'r1', fundingPayday: '2026-01-02', fundingSource: 'cash' }, TODAY));
-    const a2 = await phone.run(() => rewards.allocateReward({ rewardId: 'r2', fundingPayday: '2026-01-02', fundingSource: 'cash' }, TODAY));
+    const a1 = await ipad.run(() => rewards.allocateReward({ rewardId: 'r1', fundingPayday: '2026-01-02' }, TODAY));
+    const a2 = await phone.run(() => rewards.allocateReward({ rewardId: 'r2', fundingPayday: '2026-01-02' }, TODAY));
     // provisional: purchase cannot be confirmed before server validation
     await expect(ipad.run(() => rewards.confirmPurchase(a1.allocation.id, TODAY))).rejects.toThrow(/provisional/);
     server.online = true;
@@ -187,5 +188,59 @@ describe('cross-device synchronisation', () => {
     await phone.run(() => fin.updateBalance('chk', 7, TODAY));
     await phone.run(() => phone.engine.pull());
     expect(await phone.run(async () => (await db.accounts.get('chk'))!.balance)).toBe(7);
+  });
+
+  it('an achievement earned on two devices offline is awarded once, and the cycle bonus once', async () => {
+    const { server, ipad, phone } = await twoDevices();
+    const cycleId = await ipad.run(async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 10; i++) { const d = { ...ach.newDefinition(), name: `A${i}`, reward: 10 }; d.criteria = [{ id: 'c1', kind: 'manual', label: 'x' }]; await ach.saveDefinition(d); ids.push(d.id); }
+      const c = await ach.createDraftCycle(ids);
+      await ach.activateCycle(c.id);
+      for (let i = 0; i < 9; i++) {
+        const inst = (await db.achievementInstances.where('cycleId').equals(c.id).toArray()).find((x) => x.slot === i)!;
+        await ach.confirmManual(inst.id, 'c1', true);
+      }
+      await ach.evaluateAchievements();
+      return c.id;
+    });
+    await ipad.sync(); await phone.sync();
+    expect((await phone.points()).available).toBe(190);
+    server.online = false;
+    const last = async () => {
+      const inst = (await db.achievementInstances.where('cycleId').equals(cycleId).toArray()).find((x) => x.slot === 9)!;
+      await ach.confirmManual(inst.id, 'c1', true);
+      return ach.evaluateAchievements();
+    };
+    expect((await ipad.run(last)).completedCycle).toBeTruthy();
+    expect((await phone.run(last)).completedCycle).toBeTruthy();
+    expect((await phone.points()).available).toBe(300);
+    server.online = true;
+    await ipad.sync(); await phone.sync(); await ipad.sync();
+    const rows = [...server.rows.values()].filter((r) => r.tbl === 'ledger' && !r.deleted);
+    expect(rows.filter((r) => r.data.type === 'achievement_award').length).toBe(10);
+    expect(rows.filter((r) => r.data.type === 'cycle_bonus').length).toBe(1);
+    expect((await phone.points()).available).toBe(300);
+    expect((await ipad.points()).available).toBe(300);
+    expect(await ipad.dump()).toBe(await phone.dump());
+  });
+
+  it('two devices activating different cycles offline end with one active cycle', async () => {
+    const { server, ipad, phone } = await twoDevices();
+    const defs = await ipad.run(async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 10; i++) { const d = { ...ach.newDefinition(), name: `A${i}` }; d.criteria = [{ id: 'c1', kind: 'manual', label: 'x' }]; await ach.saveDefinition(d); ids.push(d.id); }
+      return ids;
+    });
+    await ipad.sync(); await phone.sync();
+    server.online = false;
+    await ipad.run(async () => { const c = await ach.createDraftCycle(defs); await ach.activateCycle(c.id); });
+    await phone.run(async () => { const c = await ach.createDraftCycle(defs); await ach.activateCycle(c.id); });
+    server.online = true;
+    await ipad.sync(); await phone.sync(); await ipad.sync();
+    const active = [...server.rows.values()].filter((r) => r.tbl === 'achievementCycles' && !r.deleted && r.data.status === 'active');
+    expect(active.length).toBe(1);
+    for (const d of [ipad, phone]) expect(await d.run(async () => (await db.achievementCycles.toArray()).filter((c) => c.status === 'active').length)).toBe(1);
+    expect(phone.engine.state.notices.some((n) => /duplicate/i.test(n.message))).toBe(true);
   });
 });

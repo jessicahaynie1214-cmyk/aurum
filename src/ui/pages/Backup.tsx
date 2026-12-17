@@ -9,7 +9,7 @@ import { getMeta } from '../../sync/engine';
 import { saveFile, formatDistance } from '../util';
 import type { BackupMetadata } from '../../domain/types';
 
-const KIND_LABEL: Record<BackupMetadata['kind'], string> = { auto: 'Automatic', manual_export: 'Before export', pre_restore: 'Before restore', pre_sync: 'Before sync change' };
+const KIND_LABEL: Record<BackupMetadata['kind'], string> = { auto: 'Automatic', manual_export: 'Before export', pre_restore: 'Before restore', pre_sync: 'Before sync change', pre_migration: 'Before app upgrade' };
 
 /** When sync is on, a restore must become the shared dataset, or the devices would silently diverge. */
 async function syncGuard(): Promise<'off' | 'ready'> {

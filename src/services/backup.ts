@@ -74,6 +74,7 @@ export function validateBackup(raw: unknown): ValidationResult {
   uniq('ledger', 'dedupeKey');
   uniq('snapshots', 'reviewId');
   uniq('reservations', 'allocationId');
+  if (((b.tables as any).achievementCycles ?? []).filter((c: any) => c?.status === 'active').length > 1) errors.push('Backup has more than one active achievement cycle.');
   if (!((b.tables as any).settings ?? []).some((s: any) => s.id === 'app')) errors.push('Backup has no application settings.');
   return { ok: errors.length === 0, errors, counts, backup: errors.length ? undefined : b };
 }

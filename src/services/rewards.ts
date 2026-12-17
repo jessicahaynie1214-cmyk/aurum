@@ -1,8 +1,7 @@
 import { db } from '../db/db';
 import { mutate, nowIso, uid, ValidationError } from '../db/repo';
-import { evaluatePurchase, type PurchaseSpec } from '../domain/forecast';
+import { isISODate } from '../domain/dates';
 import { pointBalances, rewardPointCost } from '../domain/points';
-import { buildPlan, loadAll } from './data';
 import { scheduleRecovery } from './recovery';
 import { isProvisional } from '../sync/status';
 import type * as T from '../domain/types';
@@ -15,17 +14,19 @@ import type * as T from '../domain/types';
  * pushed to the sync server as one group that is validated together).
  */
 
-const FORECAST_TABLES = [
-  'settings', 'accounts', 'funds', 'incomeSchedules', 'incomeOccurrences', 'expenseSchedules', 'expenseOccurrences',
-  'allocations', 'goals', 'goalDependencies', 'ledger', 'rewards', 'reservations', 'categories', 'reviews', 'snapshots',
-  'budgetPlans', 'checklistTemplates', 'checklistCompletions', 'projects', 'projectMilestones', 'routineEntries', 'achievements',
-] as const;
-
 export async function saveReward(r: T.Reward) {
   if (!r.name.trim()) throw new ValidationError('Reward name is required.');
   if (!Number.isInteger(r.price) || r.price <= 0) throw new ValidationError('Enter the estimated price.');
   if (r.link && !/^https?:\/\//i.test(r.link)) throw new ValidationError('Product link must start with http:// or https://');
-  await mutate(['rewards'], (w) => w.put('rewards', r));
+  await mutate(['rewards', 'subcategories', 'categories'], async (w) => {
+    if (r.subcategoryId) {
+      const sub = await db.subcategories.get(r.subcategoryId);
+      const cat = r.categoryId ? await db.categories.get(r.categoryId) : undefined;
+      if (!sub) throw new ValidationError('That subcategory no longer exists.');
+      if (!cat || cat.element !== sub.element) throw new ValidationError('The subcategory must belong to the reward\'s element.');
+    }
+    await w.put('rewards', r);
+  });
 }
 
 export async function deleteReward(id: string) {
@@ -44,37 +45,35 @@ export async function deleteReward(id: string) {
 
 export interface AllocationRequest {
   rewardId: string;
+  /** The paycheck (payday) the user chose. */
   fundingPayday: T.ISODate;
-  date?: T.ISODate;
-  fundingSource: 'cash' | 'credit_card';
-  creditAccountId?: string;
-  cardRepayment?: T.CardRepayment;
-  instalmentCount?: number;
 }
 
+/**
+ * Budget a reward to a paycheck (Revision 1.1). The only requirement is
+ * sufficient AVAILABLE points; the reservation, allocation and ledger event are
+ * written atomically. There is no affordability check: the paycheck view simply
+ * shows the reward among that paycheck's budgeted rewards.
+ */
 export async function allocateReward(req: AllocationRequest, today: T.ISODate) {
-  const result = await mutate([...FORECAST_TABLES], async (w) => {
-    const data = await loadAll();
-    const reward = data.rewards.find((r) => r.id === req.rewardId);
+  if (!isISODate(req.fundingPayday)) throw new ValidationError('Choose a paycheck.');
+  const result = await mutate(['settings', 'ledger', 'rewards', 'reservations', 'allocations'], async (w) => {
+    const [settings, reward, reservations, ledger] = await Promise.all([
+      db.settings.get('app'), db.rewards.get(req.rewardId), db.reservations.where('rewardId').equals(req.rewardId).toArray(), db.ledger.toArray(),
+    ]);
     if (!reward || reward.retired) throw new ValidationError('Reward is not available.');
-    if (data.reservations.some((r) => r.rewardId === reward.id && r.status === 'active')) {
+    if (reservations.some((r) => r.status === 'active')) {
       throw new ValidationError('This reward is already budgeted. Confirm or cancel that allocation first.');
     }
-    const balances = pointBalances(data.ledger);
-    if (balances.negative) throw new ValidationError('Your point balance is negative. Resolve it with a correction before redeeming.');
-    const cost = rewardPointCost(reward.price, data.settings.pointsPerDollarMilli);
-    if (balances.available < cost) throw new ValidationError(`Requires ${cost} points; ${balances.available} available.`);
-    const plan = buildPlan(data, today);
-    const spec: PurchaseSpec = { name: reward.name, amount: reward.price, ...req, date: req.date ?? req.fundingPayday };
-    const ev = evaluatePurchase(plan.input, spec);
-    if (!ev.affordable) throw new ValidationError(`Not financially affordable: ${ev.reasons.join(' ')}`);
+    const balances = pointBalances(ledger);
+    const cost = rewardPointCost(reward.price, settings!.pointsPerDollarMilli);
+    if (balances.available < cost) throw new ValidationError(`Requires ${cost} points; ${Math.max(0, balances.available)} available.`);
 
     const allocationId = uid();
     const reservationId = uid();
     const allocation: T.BudgetAllocation = {
-      id: allocationId, kind: 'reward', name: `Reward: ${reward.name}`, fundingPayday: req.fundingPayday, date: spec.date!,
-      amount: reward.price, fundingSource: req.fundingSource, creditAccountId: req.creditAccountId, cardRepayment: req.cardRepayment,
-      instalmentCount: req.instalmentCount, rewardId: reward.id, reservationId, status: 'planned', createdAt: nowIso(),
+      id: allocationId, kind: 'reward', name: `Reward: ${reward.name}`, fundingPayday: req.fundingPayday, date: req.fundingPayday,
+      amount: reward.price, fundingSource: 'cash', rewardId: reward.id, reservationId, status: 'planned', createdAt: nowIso(),
     };
     const reservation: T.RewardReservation = {
       id: reservationId, rewardId: reward.id, allocationId, points: cost, cashAmount: reward.price, status: 'active', createdAt: nowIso(),
@@ -89,6 +88,17 @@ export async function allocateReward(req: AllocationRequest, today: T.ISODate) {
   });
   scheduleRecovery('Reward allocated');
   return result;
+}
+
+/** Reassign a budgeted reward to a different paycheck. Points are unaffected. */
+export async function moveAllocation(allocationId: string, fundingPayday: T.ISODate) {
+  if (!isISODate(fundingPayday)) throw new ValidationError('Choose a paycheck.');
+  await mutate(['allocations'], async (w) => {
+    const a = await db.allocations.get(allocationId);
+    if (!a || a.kind !== 'reward') throw new ValidationError('Allocation not found.');
+    if (a.status !== 'planned') throw new ValidationError('Only planned rewards can be moved.');
+    await w.put('allocations', { ...a, fundingPayday, date: fundingPayday });
+  });
 }
 
 export async function confirmPurchase(allocationId: string, date: T.ISODate) {
@@ -136,21 +146,16 @@ export async function cancelAllocation(allocationId: string, date: T.ISODate) {
  * shows the extra points / cash first; this applies it only if still valid.
  */
 export async function reviseAllocation(allocationId: string, today: T.ISODate) {
-  await mutate([...FORECAST_TABLES], async (w) => {
-    const data = await loadAll();
-    const a = data.allocations.find((x) => x.id === allocationId);
-    const res = data.reservations.find((x) => x.id === a?.reservationId);
-    const reward = data.rewards.find((x) => x.id === a?.rewardId);
+  await mutate(['settings', 'ledger', 'rewards', 'reservations', 'allocations'], async (w) => {
+    const a = await db.allocations.get(allocationId);
+    const res = a?.reservationId ? await db.reservations.get(a.reservationId) : undefined;
+    const reward = a?.rewardId ? await db.rewards.get(a.rewardId) : undefined;
+    const settings = await db.settings.get('app');
     if (!a || !res || !reward || res.status !== 'active') throw new ValidationError('Allocation not found.');
-    const newCost = rewardPointCost(reward.price, data.settings.pointsPerDollarMilli);
+    const newCost = rewardPointCost(reward.price, settings!.pointsPerDollarMilli);
     const delta = newCost - res.points;
-    const bal = pointBalances(data.ledger);
-    if (delta > 0 && bal.available < delta) throw new ValidationError(`Needs ${delta} more points; ${bal.available} available.`);
-    const ev = evaluatePurchase(buildPlan(data, today).input, {
-      name: reward.name, amount: reward.price, fundingPayday: a.fundingPayday, date: a.date, fundingSource: a.fundingSource,
-      creditAccountId: a.creditAccountId, cardRepayment: a.cardRepayment, instalmentCount: a.instalmentCount, excludeAllocationId: a.id,
-    });
-    if (!ev.affordable) throw new ValidationError(`Not affordable at the new price: ${ev.reasons.join(' ')}`);
+    const bal = pointBalances(await db.ledger.toArray());
+    if (delta > 0 && bal.available < delta) throw new ValidationError(`Needs ${delta} more points; ${Math.max(0, bal.available)} available.`);
     if (delta !== 0) {
       await w.add('ledger', {
         id: uid(), date: today, createdAt: nowIso(), type: delta > 0 ? 'reward_reservation' : 'reservation_release', points: Math.abs(delta),

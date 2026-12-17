@@ -9,3 +9,6 @@ su postgres -c "$PSQL -d $DB -f $DIR/00_supabase_shim.sql"
 su postgres -c "$PSQL -d $DB -f $DIR/../migrations/0001_aurum_sync.sql"
 su postgres -c "$PSQL -d $DB -f $DIR/../migrations/0001_aurum_sync.sql" # idempotent re-run
 su postgres -c "$PSQL -d $DB -f $DIR/10_sync_tests.sql"
+su postgres -c "$PSQL -d $DB -f $DIR/../migrations/0002_revision_1_1.sql"
+su postgres -c "$PSQL -d $DB -f $DIR/../migrations/0002_revision_1_1.sql" # idempotent re-run
+su postgres -c "$PSQL -d $DB -f $DIR/20_revision_1_1_tests.sql"

@@ -40,6 +40,7 @@ const PAGE = 500;
 const LABELS: Partial<Record<SyncedTable, string>> = {
   ledger: 'point award', reservations: 'reward reservation', allocations: 'budget allocation', snapshots: 'financial snapshot',
   accounts: 'account', funds: 'savings fund', projectMilestones: 'milestone', routineEntries: 'routine entry',
+  achievementCycles: 'achievement cycle (only one cycle can be active)', achievementInstances: 'achievement', subcategories: 'subcategory',
 };
 
 export async function getMeta<T = any>(key: string, fallback: T): Promise<T> {
@@ -63,6 +64,8 @@ function stripLocal(rec: any) {
 export class SyncEngine {
   private running: Promise<void> | null = null;
   private again = false;
+  /** Set when a rollback needs server rows the pull cursor has already passed. */
+  private rewind: number | null = null;
   private listeners = new Set<(s: SyncState) => void>();
   state: SyncState = { phase: 'idle', lastSyncAt: null, pending: 0, openConflicts: 0, error: null, notices: [] };
 
@@ -175,6 +178,14 @@ export class SyncEngine {
         }
       }
       cursor = rows[rows.length - 1].rev;
+      if (this.rewind !== null) {
+        // A rolled-back record's newer server version may already have been
+        // skipped (it was pending locally): fetch from its last known revision.
+        cursor = Math.min(cursor, this.rewind);
+        this.rewind = null;
+        await setMeta('sync.cursor', cursor);
+        continue;
+      }
       await setMeta('sync.cursor', cursor);
       if (rows.length < PAGE) break;
     }
@@ -281,13 +292,22 @@ export class SyncEngine {
   /** Restore every record of a rejected group to the server's version. */
   private async rollbackGroup(grp: string) {
     const entries = await db.outbox.where('group').equals(grp).toArray();
+    let rewind: number | null = null;
     for (const e of entries) {
       const table = tableOf(e.tbl);
       await db.transaction('rw', [table, db.outbox, db.shadow], async () => {
         const sh = await db.shadow.get(e.key);
         if (sh?.data) await table.put(sh.data); else await table.delete(e.id);
+        if (sh) rewind = Math.min(rewind ?? sh.rev, sh.rev);
         await db.outbox.delete(e.key);
       });
+    }
+    // The shadow copy may be older than the server's: pull again from there.
+    if (rewind !== null) {
+      this.rewind = Math.min(this.rewind ?? rewind, rewind);
+      const cur = await getMeta<number>('sync.cursor', 0);
+      if (rewind < cur) await setMeta('sync.cursor', rewind);
+      this.again = true;
     }
   }
 

@@ -1,18 +1,22 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../context';
 import { Badge, Button, Callout, Card, DateInput, Empty, Field, Modal, NumberInput, Progress, Select, Tabs, TextArea, TextInput, Toggle, attempt, fmtDate, toast, useConfirm } from '../components';
+import { AchievementsHub } from './Achievements';
+import { cycleLabel } from '../../domain/achievements';
 import { pointBalances, projectPointsEarned, splitPoints, suggestPoints } from '../../domain/points';
 import { inclusiveDays } from '../../domain/dates';
-import type { Achievement, PointLedgerEvent, Project, ProjectMilestone } from '../../domain/types';
+import type { PointLedgerEvent, Project, ProjectMilestone } from '../../domain/types';
 import * as game from '../../services/game';
-import { nowIso, uid } from '../../db/repo';
+import { uid } from '../../db/repo';
 import { ELEMENT_MEANING } from '../../services/defaults';
 
-type Tab = 'projects' | 'routine' | 'ledger' | 'achievements' | 'history';
+type Tab = 'routine' | 'projects' | 'ledger' | 'achievements' | 'history';
+const TABS: Tab[] = ['routine', 'projects', 'ledger', 'achievements', 'history'];
 
 const LEDGER_LABEL: Record<PointLedgerEvent['type'], string> = {
   routine_award: 'Routine points', milestone_award: 'Milestone', threshold_award: 'Progress threshold', project_bonus: 'Completion bonus',
   correction: 'Correction', reward_reservation: 'Reserved for reward', reservation_release: 'Reservation released', reward_consumption: 'Reward purchased',
+  achievement_award: 'Achievement award', cycle_bonus: 'Cycle bonus',
 };
 
 export function usePoints() {
@@ -22,7 +26,7 @@ export function usePoints() {
 
 export function Grimoire() {
   const { data, sub, go } = useApp();
-  const tab = (sub as Tab) ?? 'projects';
+  const tab: Tab = TABS.includes(sub as Tab) ? (sub as Tab) : 'routine';
   const p = usePoints();
   return (
     <div>
@@ -45,13 +49,13 @@ export function Grimoire() {
       </Card>
       <div style={{ height: 16 }} />
       <Tabs<Tab> value={tab} onChange={(t) => go('grimoire', t)} tabs={[
-        { value: 'projects', label: 'Projects' }, { value: 'routine', label: 'Routine points' }, { value: 'ledger', label: 'Ledger' },
+        { value: 'routine', label: 'Routine Points' }, { value: 'projects', label: 'Projects' }, { value: 'ledger', label: 'Ledger' },
         { value: 'achievements', label: 'Achievements' }, { value: 'history', label: 'Completed' },
       ]} />
       {tab === 'projects' && <Projects />}
       {tab === 'routine' && <Card title="Record routine points" symbol="✦"><QuickPoints /><RoutineList /></Card>}
       {tab === 'ledger' && <Ledger />}
-      {tab === 'achievements' && <Achievements />}
+      {tab === 'achievements' && <AchievementsHub />}
       {tab === 'history' && <ProjectHistory />}
     </div>
   );
@@ -308,6 +312,7 @@ function ProjectHistory() {
       {done.length ? <div className="table-wrap"><table className="table">
         <thead><tr><th>Project</th><th>Completed</th><th className="num">Points earned</th></tr></thead>
         <tbody>{done.map((p) => <tr key={p.id}><td>{p.name}</td><td>{fmtDate(p.completedDate)}</td><td className="num">{projectPointsEarned(data.ledger, p.id)}</td></tr>)}</tbody>
+        <tfoot><tr><th>Total</th><th>{done.length} project{done.length === 1 ? '' : 's'}</th><th className="num">{done.reduce((s, p) => s + projectPointsEarned(data.ledger, p.id), 0)}</th></tr></tfoot>
       </table></div> : <Empty>Completed projects will be listed here.</Empty>}
     </Card>
   );
@@ -324,7 +329,11 @@ function Ledger() {
   const [note, setNote] = useState('');
   const [target, setTarget] = useState('');
   const events = [...data.ledger].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const name = (e: PointLedgerEvent) => e.projectId ? data.projects.find((p) => p.id === e.projectId)?.name : e.rewardId ? data.rewards.find((r) => r.id === e.rewardId)?.name : undefined;
+  const name = (e: PointLedgerEvent) => {
+    if (e.achievementInstanceId) return data.achievementInstances.find((i) => i.id === e.achievementInstanceId)?.snapshot.name;
+    if (e.type === 'cycle_bonus' && e.cycleId) { const c = data.achievementCycles.find((x) => x.id === e.cycleId); return c ? cycleLabel(c) : undefined; }
+    return e.projectId ? data.projects.find((p) => p.id === e.projectId)?.name : e.rewardId ? data.rewards.find((r) => r.id === e.rewardId)?.name : undefined;
+  };
   return (
     <div className="stack">
       <Card title="Points ledger" subtitle="Every point change, permanently recorded. Nothing is deleted or overwritten."
@@ -348,41 +357,6 @@ function Ledger() {
           <div className="full"><Field label="Reason (required)"><TextArea value={note} onChange={setNote} /></Field></div>
         </div>
       </Modal>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Achievements (no automatic points)
-// ---------------------------------------------------------------------------
-
-function Achievements() {
-  const { data, today } = useApp();
-  const [editing, setEditing] = useState<Achievement | null>(null);
-  return (
-    <div className="stack">
-      <div className="row-between"><p className="muted small">Record meaningful moments. Achievements don't award points by themselves — add routine points or a correction if you want to.</p>
-        <Button variant="primary" onClick={() => setEditing({ id: uid(), name: '', icon: '✶', date: today, createdAt: nowIso() })}>New achievement</Button></div>
-      {data.achievements.length ? <div className="grid-3">{[...data.achievements].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).map((a) => (
-        <Card key={a.id} title={<><span style={{ fontSize: '1.5rem', marginRight: 8 }}>{a.icon || '✶'}</span>{a.name}</>} subtitle={fmtDate(a.date)} actions={<Button small onClick={() => setEditing(a)}>Edit</Button>}>
-          {a.description && <p className="small">{a.description}</p>}
-          {a.projectId && <p className="muted small">Project: {data.projects.find((p) => p.id === a.projectId)?.name}</p>}
-        </Card>
-      ))}</div> : <Card><Empty>No achievements recorded yet.</Empty></Card>}
-      {editing && (
-        <Modal open onClose={() => setEditing(null)} title="Achievement" footer={<>
-          {data.achievements.some((x) => x.id === editing.id) && <Button variant="danger" onClick={async () => { if (await attempt(() => game.deleteAchievement(editing.id))) setEditing(null); }}>Delete</Button>}
-          <div className="spacer" /><Button onClick={() => setEditing(null)}>Cancel</Button>
-          <Button variant="primary" onClick={async () => { if (await attempt(() => game.saveAchievement(editing), 'Achievement saved')) setEditing(null); }}>Save</Button></>}>
-          <div className="form-grid">
-            <Field label="Name"><TextInput value={editing.name} onChange={(v) => setEditing({ ...editing, name: v })} /></Field>
-            <Field label="Icon"><div className="chips">{['✶', '☀', '☾', '♆', '⚘', '♛', '✦', '⚜', '🜂', '🜄', '🜁', '🜃'].map((i) => <button type="button" key={i} className={`chip ${editing.icon === i ? 'active' : ''}`} onClick={() => setEditing({ ...editing, icon: i })}>{i}</button>)}</div></Field>
-            <Field label="Date"><DateInput value={editing.date} onChange={(v) => setEditing({ ...editing, date: v })} /></Field>
-            <Field label="Linked project"><Select value={editing.projectId ?? ''} onChange={(v) => setEditing({ ...editing, projectId: v || undefined })} options={[{ value: '', label: 'None' }, ...data.projects.map((p) => ({ value: p.id, label: p.name }))]} /></Field>
-            <div className="full"><Field label="Description"><TextArea value={editing.description} onChange={(v) => setEditing({ ...editing, description: v })} /></Field></div>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

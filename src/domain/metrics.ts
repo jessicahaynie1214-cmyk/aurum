@@ -1,9 +1,6 @@
-import { annualFactor } from './schedule';
-import { monthlyRequiredPayment } from './debt';
-import { roundCents } from './money';
 import { unallocatedBalance } from './goals';
 import type {
-  BalanceSnapshot, Cents, ExpenseSchedule, FinancialAccount, ISODate, IncomeSchedule, SavingsFund, SnapshotMetrics,
+  BalanceSnapshot, Cents, FinancialAccount, ISODate, SavingsFund, SnapshotMetrics,
 } from './types';
 import { isDebtType } from './types';
 
@@ -33,79 +30,28 @@ export function emergencyFundBalance(funds: SavingsFund[]): Cents {
   return funds.filter((f) => f.active && f.isEmergency).reduce((s, f) => s + f.balance, 0);
 }
 
-export function monthlyEquivalent(s: ExpenseSchedule): Cents {
-  return roundCents(((s.amount ?? 0) * annualFactor(s.frequency)) / 12);
-}
-
-export function essentialMonthlyExpenses(schedules: ExpenseSchedule[], accounts: FinancialAccount[], includeDebtMinimums: boolean): { amount: Cents; missing: string[] } {
-  const missing: string[] = [];
-  let amount = 0;
-  for (const s of schedules) {
-    if (!s.active || !s.essential || s.frequency === 'once') continue;
-    if (s.toAccountId || s.toFundId) continue; // transfers are not expenses
-    if (s.amount === undefined) { missing.push(s.name); continue; }
-    amount += monthlyEquivalent(s);
-  }
-  if (includeDebtMinimums) amount += requiredMonthlyDebtPayments(accounts);
-  return { amount, missing };
-}
-
-export function requiredMonthlyDebtPayments(accounts: FinancialAccount[]): Cents {
-  return accounts.filter((a) => a.active && isDebtType(a.type) && a.balance > 0).reduce((s, a) => s + monthlyRequiredPayment(a), 0);
-}
-
-export function monthlyIncome(schedules: IncomeSchedule[], which: 'net' | 'gross'): { amount: Cents; missingGross: boolean } {
-  let amount = 0;
-  let missingGross = false;
-  for (const s of schedules) {
-    if (!s.active || s.frequency === 'once') continue;
-    const v = which === 'net' ? s.netAmount : s.grossAmount;
-    if (v === undefined) { if (which === 'gross') missingGross = true; continue; }
-    amount += s.frequency === 'biweekly' ? roundCents((v * 26) / 12) : v;
-  }
-  return { amount, missingGross };
-}
-
-export function debtToIncome(accounts: FinancialAccount[], income: IncomeSchedule[]): number | null {
-  const g = monthlyIncome(income, 'gross');
-  if (g.amount <= 0) return null;
-  return requiredMonthlyDebtPayments(accounts) / g.amount;
-}
-
-/** Planned (not transaction-based) monthly cash flow: net income − budgeted expenses − required debt payments. */
-export function plannedMonthlyCashFlow(income: IncomeSchedule[], schedules: ExpenseSchedule[], accounts: FinancialAccount[]): Cents | null {
-  const inc = monthlyIncome(income, 'net').amount;
-  if (inc === 0 && !income.length) return null;
-  const exp = schedules
-    .filter((s) => s.active && s.frequency !== 'once' && !s.toAccountId && !s.toFundId)
-    .reduce((t, s) => t + monthlyEquivalent(s), 0);
-  return inc - exp - requiredMonthlyDebtPayments(accounts);
-}
-
-export function computeMetrics(p: {
-  accounts: FinancialAccount[];
-  funds: SavingsFund[];
-  income: IncomeSchedule[];
-  expenses: ExpenseSchedule[];
-  includeDebtMinimumsInEssential: boolean;
-  availableSpending: Cents | null;
-}): SnapshotMetrics {
+/**
+ * Revision 1.1: only observational metrics computable from tracked balances.
+ * Debt-to-income, emergency-fund coverage, planned cash flow and "available
+ * spending" need inputs Aurum no longer tracks (expenses, payment obligations),
+ * so new snapshots record them as null ("not available"). Older snapshots keep
+ * whatever they recorded.
+ */
+export function computeMetrics(p: { accounts: FinancialAccount[]; funds: SavingsFund[] }): SnapshotMetrics {
   const cash = cashTotal(p.accounts);
   const savings = savingsTotal(p.accounts);
   const totalDebt = debtTotal(p.accounts);
   const credit = creditBalancesOwedToUser(p.accounts);
-  const ef = emergencyFundBalance(p.funds);
-  const ess = essentialMonthlyExpenses(p.expenses, p.accounts, p.includeDebtMinimumsInEssential);
   return {
     cash, savings,
     totalAssets: cash + savings + credit,
     totalDebt,
     netWorth: cash + savings + credit - totalDebt,
-    availableSpending: p.availableSpending,
-    emergencyFund: ef,
-    emergencyCoverageMonths: ess.amount > 0 ? ef / ess.amount : null,
-    debtToIncome: debtToIncome(p.accounts, p.income),
-    plannedMonthlyCashFlow: plannedMonthlyCashFlow(p.income, p.expenses, p.accounts),
+    availableSpending: null,
+    emergencyFund: emergencyFundBalance(p.funds),
+    emergencyCoverageMonths: null,
+    debtToIncome: null,
+    plannedMonthlyCashFlow: null,
   };
 }
 

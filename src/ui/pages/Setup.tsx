@@ -1,21 +1,21 @@
 import { useState } from 'react';
 import { useApp } from '../context';
-import { Badge, Button, Callout, Card, Field, MoneyInput, Money, TextInput, attempt } from '../components';
+import { Badge, Button, Callout, Card, Field, Money, TextInput, attempt } from '../components';
 import { updateSettings } from '../../services/settings';
 import { THEME_PRESETS } from '../../services/defaults';
 import { DB_MODE_KEY, isDemo } from '../../db/db';
 import { AccountEditor, FundEditor, newAccount } from '../modules/Treasury';
-import { IncomeEditor, ExpenseEditor, newIncome, newExpense } from '../modules/Oracle';
-import { accountTypeLabel, expenseKindLabel, ACCOUNT_TYPES } from '../util';
+import { IncomeEditor, newIncome } from '../modules/Oracle';
+import { accountTypeLabel, ACCOUNT_TYPES } from '../util';
 import { uid } from '../../db/repo';
-import type { ExpenseSchedule, FinancialAccount, IncomeSchedule, SavingsFund } from '../../domain/types';
+import type { FinancialAccount, IncomeSchedule, SavingsFund } from '../../domain/types';
 
 /**
  * Guided setup. Resumable (the step is stored in settings, so it also
  * resumes on another device), every step can be skipped, and the app starts
  * empty: nothing financial is invented.
  */
-const STEPS = ['Welcome', 'Personalise', 'Accounts', 'Pay schedule', 'Recurring expenses', 'Savings funds', 'Cushion & points', 'Done'];
+const STEPS = ['Welcome', 'Personalise', 'Accounts', 'Pay schedule', 'Savings funds', 'Points', 'Done'];
 
 export function SetupPage() {
   const { data } = useApp();
@@ -32,12 +32,11 @@ export function SetupPage() {
         {step === 1 && <Personalise />}
         {step === 2 && <Accounts />}
         {step === 3 && <Pay />}
-        {step === 4 && <Expenses />}
-        {step === 5 && <Funds />}
-        {step === 6 && <CushionPoints />}
-        {step === 7 && <Card title="You're ready"><p>Begin a financial review from the Treasury whenever you update balances. Add projects and rewards in the Grimoire and the Bazaar.</p><Button variant="primary" onClick={finish}>Open {data.settings.appName}</Button></Card>}
+        {step === 4 && <Funds />}
+        {step === 5 && <PointsStep />}
+        {step === 6 && <Card title="You're ready"><p>Begin a financial review from the Treasury whenever you update balances. Add projects and rewards in the Grimoire and the Bazaar.</p><Button variant="primary" onClick={finish}>Open {data.settings.appName}</Button></Card>}
       </div>
-      {step > 0 && step < 7 && (
+      {step > 0 && step < STEPS.length - 1 && (
         <div className="row-between" style={{ marginTop: 16 }}>
           <Button onClick={() => go(step - 1)}>← Back</Button>
           <div className="row"><Button variant="ghost" onClick={() => go(step + 1)}>Skip</Button><Button variant="primary" onClick={() => go(step + 1)}>Continue →</Button></div>
@@ -61,7 +60,7 @@ function Welcome({ next }: { next: () => void }) {
   }
   return (
     <div className="grid-2">
-      <Card title="Start fresh" subtitle="Enter your own accounts, pay schedule and bills. Nothing is pre-filled."><Button variant="primary" onClick={next}>Start setup</Button></Card>
+      <Card title="Start fresh" subtitle="Enter your own accounts and pay schedule. Nothing is pre-filled."><Button variant="primary" onClick={next}>Start setup</Button></Card>
       <Card title="Already use Aurum on another device?" subtitle="Connect to your Supabase project and download your shared dataset."><Button onClick={() => { location.hash = '#/sync'; }}>Connect devices</Button></Card>
       <Card title="Restore a backup file" subtitle="Bring back data from an Aurum backup (.json)."><Button onClick={() => { location.hash = '#/backup'; }}>Restore backup</Button></Card>
       <Card title="Just looking?" subtitle="Explore with fictional demo data kept in a separate database."><Button onClick={() => { localStorage.setItem(DB_MODE_KEY, 'demo'); location.hash = '#/setup'; location.reload(); }}>Explore demo</Button></Card>
@@ -91,7 +90,7 @@ function Accounts() {
   const { data, today } = useApp();
   const [editing, setEditing] = useState<FinancialAccount | null>(null);
   return (
-    <Card title="Your accounts" subtitle="Checking, savings, credit cards, buy-now-pay-later and loans. Debt details appear only for debt accounts.">
+    <Card title="Your accounts" subtitle="Checking, savings, credit cards, buy-now-pay-later and loans.">
       <div className="list">{data.accounts.filter((a) => a.active).map((a) => (
         <div key={a.id} className="list-item"><div className="grow"><strong>{a.name}</strong><div className="muted small">{accountTypeLabel(a.type)}</div></div><Money c={a.balance} /><Button small onClick={() => setEditing(a)}>Edit</Button></div>
       ))}</div>
@@ -106,25 +105,11 @@ function Pay() {
   const [editing, setEditing] = useState<IncomeSchedule | null>(null);
   const primary = data.incomeSchedules.find((s) => s.isPrimary && s.active);
   return (
-    <Card title="Pay schedule" subtitle="Your main paycheck every 14 days defines the budget periods. Choose any past or upcoming payday as the anchor.">
+    <Card title="Pay schedule" subtitle="Your main paycheck every 14 days defines the paycheck periods. Choose any past or upcoming payday as the anchor.">
       {primary ? <div className="list-item"><div className="grow"><strong>{primary.name}</strong> <Badge tone="accent">Primary</Badge><div className="muted small">Every 14 days from {primary.anchorDate}</div></div><span className="num">{money(primary.netAmount)} net</span><Button small onClick={() => setEditing(primary)}>Edit</Button></div>
         : <Button variant="primary" onClick={() => setEditing(newIncome(today, true))}>Add primary paycheck</Button>}
       <p className="muted small" style={{ marginTop: 8 }}>Bonuses, one-off income and per-paycheck overrides can be added in the Oracle.</p>
       {editing && <IncomeEditor schedule={editing} onClose={() => setEditing(null)} />}
-    </Card>
-  );
-}
-
-function Expenses() {
-  const { data, today, money } = useApp();
-  const [editing, setEditing] = useState<ExpenseSchedule | null>(null);
-  return (
-    <Card title="Recurring expenses" subtitle="Bills, groceries, subscriptions and savings transfers. Variable bills can be entered per paycheck later. Debt minimum payments come from the accounts.">
-      <div className="list">{data.expenseSchedules.filter((e) => e.active).map((e) => (
-        <div key={e.id} className="list-item"><div className="grow"><strong>{e.name}</strong><div className="muted small">{expenseKindLabel(e.kind)} · {e.frequency.replace('_', ' ')}</div></div><span className="num">{e.amount !== undefined ? money(e.amount) : 'varies'}</span><Button small onClick={() => setEditing(e)}>Edit</Button></div>
-      ))}</div>
-      <Button style={{ marginTop: 10 }} onClick={() => setEditing(newExpense(today))}>+ Add expense</Button>
-      {editing && <ExpenseEditor schedule={editing} onClose={() => setEditing(null)} />}
     </Card>
   );
 }
@@ -145,17 +130,15 @@ function Funds() {
   );
 }
 
-function CushionPoints() {
+function PointsStep() {
   const { data } = useApp();
-  const [cushion, setCushion] = useState<number | undefined>(data.settings.cashCushion);
   const [rate, setRate] = useState<string>(String(data.settings.pointsPerDollarMilli / 1000));
   return (
-    <Card title="Cushion & points">
+    <Card title="Points">
       <div className="form-grid">
-        <Field label="Cash cushion" hint="Every plan keeps at least this much in checking. Spending capacity is calculated above it."><MoneyInput value={cushion} onChange={setCushion} /></Field>
         <Field label="Reward points per $1" hint="Default 1 point per dollar, rounded up."><TextInput inputMode="decimal" value={rate} onChange={setRate} /></Field>
       </div>
-      <Button variant="primary" onClick={() => attempt(() => updateSettings({ cashCushion: cushion ?? 0, pointsPerDollarMilli: Math.round(Number(rate) * 1000) }), 'Saved')}>Save</Button>
+      <Button variant="primary" onClick={() => attempt(() => updateSettings({ pointsPerDollarMilli: Math.round(Number(rate) * 1000) }), 'Saved')}>Save</Button>
     </Card>
   );
 }

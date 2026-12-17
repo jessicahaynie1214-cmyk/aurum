@@ -59,14 +59,15 @@ export function canonical(v: any): string {
   return '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
 }
 
-/** Available points on the server: awards + corrections − reservations + releases (consumption is neutral). */
+/** Available points on the server (mirrors available_points() after migration 0002): awards + corrections − reservations + releases (consumption is neutral). */
 export function serverAvailablePoints(rows: Iterable<RemoteRow>): number {
   let total = 0;
   for (const r of rows) {
     if (r.tbl !== 'ledger' || r.deleted || !r.data) continue;
     const p = Number(r.data.points) || 0;
     switch (r.data.type) {
-      case 'routine_award': case 'milestone_award': case 'threshold_award': case 'project_bonus': case 'correction': total += p; break;
+      case 'routine_award': case 'milestone_award': case 'threshold_award': case 'project_bonus': case 'correction':
+      case 'achievement_award': case 'cycle_bonus': total += p; break;
       case 'reward_reservation': total -= p; break;
       case 'reservation_release': total += p; break;
     }
@@ -170,6 +171,14 @@ export class MemoryRemote implements RemoteStore {
     if (uf && !c.deleted && c.data?.[uf] !== undefined && c.data?.[uf] !== null) {
       for (const r of this.rows.values()) {
         if (r.tbl === c.tbl && r.id !== c.id && !r.deleted && r.data?.[uf] === c.data[uf]) {
+          return { tbl: c.tbl, id: c.id, status: 'rejected', reason: 'duplicate' };
+        }
+      }
+    }
+    if (c.tbl === 'achievementCycles' && !c.deleted && c.data?.status === 'active') {
+      // Mirrors the unique index records_one_active_cycle (migration 0002).
+      for (const r of this.rows.values()) {
+        if (r.tbl === c.tbl && r.id !== c.id && !r.deleted && r.data?.status === 'active') {
           return { tbl: c.tbl, id: c.id, status: 'rejected', reason: 'duplicate' };
         }
       }

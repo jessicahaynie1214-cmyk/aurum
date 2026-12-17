@@ -115,3 +115,45 @@ Status key:
 | Sync is not presented as a backup; backups and exports remain | ✅ (UI copy, README) |
 
 ⚠️ **Live Supabase not tested.** The development environment cannot reach supabase.co, and running a local Supabase Auth or PostgREST stack was not possible there. Coverage instead comes from: the SQL schema tested on PostgreSQL 16 with a shim of Supabase's auth functions and roles; the sync engine tested end to end against an in-memory server implementing the same contract; and browser tests of the configuration UI. After you deploy, follow README §3 and do one manual cross-device check.
+
+---
+
+## Revision 1.1 (December 2026)
+
+Test keys added: R = Revision 1.1 services, M = migration (version 1 → 2, including the optional real-backup run).
+Superseded v1.0 rows above (expenses, checklist, what-if, debt plan, affordability, DTI, emergency coverage, cash flow) are **retired from the UI and calculations**; their records are kept.
+
+| Requirement | Status |
+|---|---|
+| §2 Non-destructive versioned migration; no reset, reseed or deletion; URL, storage origin and ids unchanged | ✅ M (every v1 record byte-identical; real backup reconciled: counts, balances, points, relationships) |
+| §2 Recovery snapshot before migrating; never pruned | ✅ M, E |
+| §2 Defaults not duplicated; no historical points | ✅ R, M |
+| §3 No guilt, streaks, levels, XP, check-ins or prescriptive warnings | ✅ E (Oracle wording), by design |
+| §4 Element → optional subcategory; exact default lists (34) | ✅ R, M |
+| §4 Create, rename, reorder, reassign; same-name reuse; removing keeps rewards | ✅ R |
+| §4 Filters: all, element, element's subcategories, one subcategory, unassigned | 🟡 (UI; counts derived from records) |
+| §4 Square 1:1 contained images | ✅ E |
+| §4 Points-only validation: reserve, consume once, restore on cancel; move paycheck keeps reservation | ✅ S, R |
+| §5 Debt plan removed (records kept); total debt and debt-reduction history kept; DTI, coverage, cash flow unavailable | ✅ D, E 🟡 (Treasury screens) |
+| §6 Oracle: no expenses, checklist, what-if or warnings; next three paychecks with scheduled, additional, goals, rewards, Unallocated Income (may be negative, neutral) | ✅ D, S, E |
+| §6 User chooses the paycheck; suggestion labelled "sufficient unallocated income" | ✅ D 🟡 (dialog) |
+| §6 Historical plans keep original values | ✅ D 🟡 (history screen) |
+| §7 Destiny tabs: Weekly, Quarterly, All Goals, Achieved; calendar weeks; Linked / Not Linked; manual progress; optional dates; neutral rollover | ✅ D, E (tab order) 🟡 (weekly and quarterly screens) |
+| §8 Grimoire tabs: Routine Points, Projects, Ledger, Achievements, Completed; ledger shows achievement awards and cycle bonuses; Completed totals | ✅ E |
+| §9 Achievement fields, badge upload (PNG/JPEG/WebP, transparency kept) | ✅ E (PNG transparency) |
+| §9 Five criteria types, ALL/ANY, points since activation (ordinary earning only, fresh baseline, corrections consistent, spending ignored) | ✅ D, R |
+| §9 Reward once per instance, never duplicated by refresh, restore or sync | ✅ R, Y, E |
+| §9 Earned badges full colour, unearned muted | ✅ E |
+| §10 Exactly ten; one active; drafts; activate only when full | ✅ R, Y, Q |
+| §10 Bonus default 100, per cycle, never retroactive; awarded once, in the ledger | ✅ R, E |
+| §10 Grid 5×2 large screens, fewer columns on phones, no horizontal scroll | ✅ E (5 columns on iPad) 🟡 (phone columns via CSS) |
+| §10 Replace only unearned; reset keeps points, no bonus | ✅ R |
+| §10 Celebration; nothing auto-starts; same / new / mix next cycle | ✅ E (celebration, no auto-start) 🟡 (next-cycle options) |
+| §10 Reuse choice per criterion: count prior, require new, replace links; preview | ✅ R |
+| §11 Active Cycle, Library, Achievement History, Cycle History; edits ask about unearned instances, never change history; viewing or copying awards nothing | ✅ R, E |
+| §12–13 Definitions, criteria, cycles, instances (snapshots), progress; ledger types `achievement_award`, `cycle_bonus` | ✅ R, Q |
+| §14–16 Settings: categories, default cycle bonus, conversion, themes, income, week start, backup, exports, sync; no notifications | 🟡 |
+| §14–16 Backups include new records and images; restore awards nothing | ✅ R, E |
+| §14–16 Sync: one active cycle, no duplicate awards | ✅ Y, Q |
+| §17 Old achievements become definitions; none in a cycle; no awards | ✅ R, M |
+| Server rule changes (0002) applied in your Supabase project | ⚠️ Must be run by you in the SQL Editor before updating (README §3.9) |
