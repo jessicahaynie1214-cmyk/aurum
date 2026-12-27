@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../context';
+import { TreeIcon } from '../icons';
 import {
   Badge, BarList, Button, Callout, Card, DateInput, Empty, Field, LineChart, Modal, MoneyInput, PercentInput,
   Select, Stat, Tabs, TextArea, TextInput, Toggle, attempt, fmtDate, useConfirm,
@@ -22,7 +23,7 @@ export function Treasury() {
     <div>
       <div className="page-head">
         <div>
-          <h1><span className="sym">🜃</span>{data.settings.moduleNames.treasury}</h1>
+          <h1><span className="sym"><TreeIcon size={26} /></span>{data.settings.moduleNames.treasury}</h1>
           <p>Your balances, debts and savings, and how they change over time.</p>
         </div>
         <ReviewButton />

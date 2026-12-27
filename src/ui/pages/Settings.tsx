@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from '../context';
 import { Button, Callout, Card, Field, Modal, NumberInput, Select, Tabs, TextInput, attempt, useConfirm } from '../components';
 import { updateSettings, saveCategory, deleteCategory, saveSubcategory, deleteSubcategory, reorderSubcategories, newSubcategoryOrder } from '../../services/settings';
-import { THEME_PRESETS, ELEMENT_MEANING, DEFAULT_EFFORT_SCALE, ELEMENTS, ELEMENT_TITLE } from '../../services/defaults';
+import { THEME_PRESETS, ELEMENT_MEANING, DEFAULT_EFFORT_SCALE, DEFAULT_WEEK_START, ELEMENTS, ELEMENT_TITLE } from '../../services/defaults';
 import { contrast } from '../theme';
 import { uid } from '../../db/repo';
 import { DB_MODE_KEY, isDemo } from '../../db/db';
@@ -42,8 +42,9 @@ function General({ s }: { s: ApplicationSettings }) {
         <Field label="Application name"><TextInput value={name} onChange={setName} /></Field>
         <Field label="Currency" hint="ISO code, e.g. USD, CAD, GBP, EUR"><TextInput value={currency} onChange={(v) => setCurrency(v.toUpperCase().slice(0, 3))} /></Field>
         <Field label="Number & date format (locale)" hint="e.g. en-US, en-GB, en-CA"><TextInput value={locale} onChange={setLocale} /></Field>
-        {(Object.keys(mods) as (keyof typeof mods)[]).map((k) => (
-          <Field key={k} label={`Module: ${k[0].toUpperCase()}${k.slice(1)}`}><TextInput value={mods[k]} onChange={(v) => setMods({ ...mods, [k]: v })} /></Field>
+        {/* The Destiny Map is part of the Oracle since Revision 1.2; its stored name is kept but no longer shown. */}
+        {(['treasury', 'oracle', 'grimoire', 'bazaar'] as (keyof typeof mods)[]).map((k) => (
+          <Field key={k} label={`Module: ${k === 'grimoire' ? 'Quests' : `${k[0].toUpperCase()}${k.slice(1)}`}`}><TextInput value={mods[k]} onChange={(v) => setMods({ ...mods, [k]: v })} /></Field>
         ))}
       </div>
       <Button variant="primary" onClick={() => attempt(async () => {
@@ -270,7 +271,7 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 function Schedule({ s }: { s: ApplicationSettings }) {
   const { go } = useApp();
-  const [start, setStart] = useState(String(s.weekStartsOn ?? 0));
+  const [start, setStart] = useState(String(s.weekStartsOn ?? DEFAULT_WEEK_START));
   return (
     <div className="stack">
       <Card title="Weekly view" subtitle="Which day each week starts on in the Destiny Map's Weekly View.">

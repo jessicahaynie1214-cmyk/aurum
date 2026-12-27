@@ -41,6 +41,7 @@ const LABELS: Partial<Record<SyncedTable, string>> = {
   ledger: 'point award', reservations: 'reward reservation', allocations: 'budget allocation', snapshots: 'financial snapshot',
   accounts: 'account', funds: 'savings fund', projectMilestones: 'milestone', routineEntries: 'routine entry',
   achievementCycles: 'achievement cycle (only one cycle can be active)', achievementInstances: 'achievement', subcategories: 'subcategory',
+  habits: 'habit', habitLogs: 'habit entry', achievementCategories: 'achievement subcategory',
 };
 
 export async function getMeta<T = any>(key: string, fallback: T): Promise<T> {

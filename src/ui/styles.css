@@ -59,10 +59,11 @@ hr.rule { border: 0; height: 1px; margin: 14px 0; background: linear-gradient(90
 .content { min-width: 0; padding: 20px 18px calc(var(--nav-h) + 30px + var(--safe-b)); max-width: 1280px; width: 100%; margin: 0 auto; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .page-head .sym { font-size: 1.6rem; color: var(--accent-text); margin-right: 8px; }
+.page-head .sym svg { vertical-align: -4px; }
 .page-head p { color: var(--muted); }
 
 .bottomnav {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, 1fr);
   padding: 6px 6px calc(6px + var(--safe-b)); background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--border);
 }
@@ -70,7 +71,8 @@ hr.rule { border: 0; height: 1px; margin: 14px 0; background: linear-gradient(90
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 54px; padding: 4px;
   background: none; border: 0; color: var(--muted); font: inherit; font-size: 0.74rem; border-radius: 12px; cursor: pointer; text-decoration: none;
 }
-.navbtn .glyph { font-size: 1.45rem; line-height: 1; font-family: var(--font-serif); }
+.navbtn .glyph { font-size: 1.45rem; line-height: 1; font-family: var(--font-serif); display: inline-flex; }
+.navbtn .glyph svg { display: block; }
 .navbtn.active { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .navbtn:focus-visible, .btn:focus-visible, .tab:focus-visible, .input:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
@@ -408,3 +410,35 @@ details.explain summary { cursor: pointer; color: var(--accent-text); min-height
 .celebrate-badges .badge-img { animation: aurum-glow 1.6s ease-out 1; }
 @keyframes aurum-glow { from { box-shadow: 0 0 0 0 var(--accent); } to { box-shadow: 0 0 0 10px transparent; } }
 .grow { flex: 1; min-width: 0; }
+
+/* ---------- Habit Tracker (Revision 1.2) ---------- */
+.period-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.period-label { font-family: var(--font-serif); min-width: 0; flex: 1 1 auto; text-align: center; }
+.habit-legend { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.habit-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.habit-legend .hcell { width: 16px; height: 16px; min-height: 0; padding: 0; display: inline-block; border-radius: 4px; }
+.habit-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.hhead { text-align: center; font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.hcell {
+  min-height: 46px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  font: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; cursor: pointer; padding: 2px;
+}
+.habit-grid.month .hcell { min-height: 40px; }
+.hcell .hday { font-size: 0.78rem; opacity: .8; font-variant-numeric: tabular-nums; }
+.hcell .hval { font-size: 0.78rem; font-weight: 700; line-height: 1; }
+.hcell.planned { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-style: solid; }
+.hcell.flexible { border-style: dashed; }
+.hcell.na { background: transparent; border-style: dotted; color: var(--muted); opacity: .55; }
+.hcell.logged { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.hcell.partial { background: color-mix(in srgb, var(--accent) 35%, var(--surface-2)); border-color: var(--accent); }
+.hcell.today { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.hcell.future { cursor: default; opacity: .4; }
+.hcell:disabled { cursor: default; }
+.plain-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+@media (max-width: 380px) { .habit-grid { gap: 4px; } .hcell { min-height: 40px; border-radius: 8px; } }
+
+/* Revision 1.2: on phones, tab rows wrap instead of scrolling so no label is cut off. */
+@media (max-width: 640px) {
+  .tabs { flex-wrap: wrap; overflow-x: visible; }
+  .tab { flex: 1 1 30%; min-width: 0; padding: 6px 8px; white-space: normal; line-height: 1.2; }
+}

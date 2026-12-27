@@ -1,7 +1,9 @@
 import { POINT_TARGET_TYPES } from './points';
+import { todayLocal } from './dates';
+import { evaluateHabitCriterion, monthBounds, type HabitEvidence } from './habits';
 import type {
   AchievementCriterion, AchievementCriterionProgress, AchievementCycle, AchievementDefinition, AchievementInstance, AchievementSnapshot,
-  FinancialGoal, ID, PointLedgerEvent, PriorCompletionMode, Project, ProjectMilestone,
+  FinancialGoal, Habit, HabitLog, ID, ISODate, PointLedgerEvent, PriorCompletionMode, Project, ProjectMilestone,
 } from './types';
 
 /**
@@ -18,7 +20,14 @@ import type {
  *                  change it. Each instance has its own fresh baseline.
  *  4. goals      — all selected Destiny goals achieved
  *  5. manual     — the user confirmed it for THIS instance
+ *  6. habits     — (Revision 1.2) habit logs dated in the cycle's calendar month:
+ *                  sessions, distinct dates, consecutive days, weekly targets or a
+ *                  total amount. Logs dated earlier in the month than activation
+ *                  count; other months and future dates never do.
  * Criteria combine with ALL or ANY.
+ *
+ * Month bound (Revision 1.2): for a cycle with a month, nothing dated after
+ * the last day of that month counts (used when a month is closed later).
  *
  * Records already completed when the instance is activated count unless the
  * instance's reuse setting for that criterion is 'require_new', in which case
@@ -31,7 +40,16 @@ export interface EvalContext {
   goals: FinancialGoal[];
   ledger: PointLedgerEvent[];
   progress: AchievementCriterionProgress[];
+  habits?: Habit[];
+  habitLogs?: HabitLog[];
+  /** Local date "today" (defaults to the system date). */
+  today?: ISODate;
+  /** 0 = Sunday, 1 = Monday (Revision 1.2 default). */
+  weekStartsOn?: number;
 }
+
+/** Month bound of an evaluation: the cycle's month, if it has one. */
+export interface EvalBounds { month?: string }
 
 export interface CriterionResult {
   criterion: AchievementCriterion;
@@ -41,6 +59,8 @@ export interface CriterionResult {
   /** Linked records already complete before activation (for the reuse choice). */
   priorCompleted: number;
   summary: string;
+  /** Habit criteria: per-habit evidence. */
+  evidence?: HabitEvidence[];
 }
 
 export interface InstanceEvaluation {
@@ -50,16 +70,22 @@ export interface InstanceEvaluation {
 
 const after = (completedAt: string | undefined, completedDate: string | undefined, since: string) =>
   completedAt ? completedAt > since : !!completedDate && completedDate > since.slice(0, 10);
+/** Local calendar date of an ISO timestamp. */
+const localDate = (iso: string) => todayLocal(new Date(iso));
+/** Completed on or before the month's last day (no bound when `until` is absent). */
+const within = (until: ISODate | undefined, completedAt: string | undefined, completedDate: string | undefined) =>
+  !until || (completedDate ?? (completedAt ? localDate(completedAt) : '')) <= until;
 
 function countRecords(
   ids: ID[], since: string, mode: PriorCompletionMode,
   isDone: (id: ID) => { done: boolean; at?: string; date?: string } | undefined,
+  until?: ISODate,
 ) {
   let done = 0;
   let prior = 0;
   for (const id of ids) {
     const r = isDone(id);
-    if (!r?.done) continue;
+    if (!r?.done || !within(until, r.at, r.date)) continue;
     const isNew = after(r.at, r.date, since);
     if (!isNew) prior++;
     if (isNew || mode === 'count_prior') done++;
@@ -68,9 +94,9 @@ function countRecords(
 }
 
 /** Points earned (ordinary earning events only) recorded after `since`. */
-export function pointsEarnedSince(ledger: PointLedgerEvent[], since: string): number {
+export function pointsEarnedSince(ledger: PointLedgerEvent[], since: string, until?: ISODate): number {
   const eligible = new Map<ID, PointLedgerEvent>();
-  for (const e of ledger) if (POINT_TARGET_TYPES.has(e.type) && e.createdAt > since) eligible.set(e.id, e);
+  for (const e of ledger) if (POINT_TARGET_TYPES.has(e.type) && e.createdAt > since && (!until || e.date <= until)) eligible.set(e.id, e);
   let total = 0;
   for (const e of eligible.values()) total += e.points;
   for (const e of ledger) {
@@ -80,15 +106,16 @@ export function pointsEarnedSince(ledger: PointLedgerEvent[], since: string): nu
 }
 
 export function evaluateCriterion(
-  c: AchievementCriterion, instanceId: ID, since: string, mode: PriorCompletionMode, ctx: EvalContext,
+  c: AchievementCriterion, instanceId: ID, since: string, mode: PriorCompletionMode, ctx: EvalContext, bounds: EvalBounds = {},
 ): CriterionResult {
+  const until = bounds.month ? monthBounds(bounds.month).end : undefined;
   switch (c.kind) {
     case 'projects': {
       const ids = c.projectIds ?? [];
       const { done, prior } = countRecords(ids, since, mode, (id) => {
         const p = ctx.projects.find((x) => x.id === id);
         return p && { done: p.status === 'completed', at: p.completedAt, date: p.completedDate };
-      });
+      }, until);
       return { criterion: c, met: ids.length > 0 && done === ids.length, done, total: ids.length, priorCompleted: prior, summary: `${done} of ${ids.length} projects completed` };
     }
     case 'milestones': {
@@ -96,7 +123,7 @@ export function evaluateCriterion(
       const { done, prior } = countRecords(ids, since, mode, (id) => {
         const m = ctx.milestones.find((x) => x.id === id);
         return m && { done: m.completed, at: m.completedAt, date: m.completedDate };
-      });
+      }, until);
       return { criterion: c, met: ids.length > 0 && done === ids.length, done, total: ids.length, priorCompleted: prior, summary: `${done} of ${ids.length} milestones completed` };
     }
     case 'goals': {
@@ -104,17 +131,25 @@ export function evaluateCriterion(
       const { done, prior } = countRecords(ids, since, mode, (id) => {
         const g = ctx.goals.find((x) => x.id === id);
         return g && { done: g.status === 'completed', at: g.completedAt, date: g.completedDate };
-      });
+      }, until);
       return { criterion: c, met: ids.length > 0 && done === ids.length, done, total: ids.length, priorCompleted: prior, summary: `${done} of ${ids.length} goals achieved` };
     }
     case 'points': {
       const target = c.points ?? 0;
-      const earned = Math.max(0, pointsEarnedSince(ctx.ledger, since));
+      const earned = Math.max(0, pointsEarnedSince(ctx.ledger, since, until));
       return { criterion: c, met: target > 0 && earned >= target, done: Math.min(earned, target), total: target, priorCompleted: 0, summary: `${Math.min(earned, target)} of ${target} points earned` };
     }
     case 'manual': {
-      const ok = ctx.progress.some((p) => p.instanceId === instanceId && p.criterionId === c.id);
+      const ok = ctx.progress.some((p) => p.instanceId === instanceId && p.criterionId === c.id && (!until || localDate(p.confirmedAt) <= until));
       return { criterion: c, met: ok, done: ok ? 1 : 0, total: 1, priorCompleted: 0, summary: ok ? 'Confirmed' : 'Not yet confirmed' };
+    }
+    case 'habits': {
+      const today = ctx.today ?? todayLocal();
+      // A cycle's month window, cut at today; older cycles without a month count from activation.
+      const w = bounds.month ? monthBounds(bounds.month) : { start: localDate(since), end: today };
+      const window = { start: w.start, end: w.end < today ? w.end : today };
+      const r = evaluateHabitCriterion(c, ctx.habits ?? [], ctx.habitLogs ?? [], window, ctx.weekStartsOn ?? 1);
+      return { criterion: c, met: r.met, done: r.done, total: r.total, priorCompleted: 0, summary: r.summary, evidence: r.evidence };
     }
   }
 }
@@ -123,9 +158,9 @@ export function evaluateCriterion(
  * Evaluate an instance. `asOf` replaces the activation time for a preview of a
  * draft (what would qualify immediately if activated now).
  */
-export function evaluateInstance(inst: AchievementInstance, ctx: EvalContext, asOf?: string): InstanceEvaluation {
+export function evaluateInstance(inst: AchievementInstance, ctx: EvalContext, asOf?: string, bounds: EvalBounds = {}): InstanceEvaluation {
   const since = inst.activatedAt ?? asOf ?? new Date().toISOString();
-  const criteria = inst.snapshot.criteria.map((c) => evaluateCriterion(c, inst.id, since, inst.reuse?.[c.id] ?? 'count_prior', ctx));
+  const criteria = inst.snapshot.criteria.map((c) => evaluateCriterion(c, inst.id, since, inst.reuse?.[c.id] ?? 'count_prior', ctx, bounds));
   const met = criteria.length > 0 && (inst.snapshot.logic === 'any' ? criteria.some((r) => r.met) : criteria.every((r) => r.met));
   return { met, criteria };
 }
@@ -151,11 +186,20 @@ export function slotInstances(cycleId: ID, instances: AchievementInstance[]): (A
   return out;
 }
 
-export const earnedCount = (slots: (AchievementInstance | undefined)[]) => slots.filter((i) => i?.status === 'earned').length;
+export const earnedCount = (slots: (AchievementInstance | undefined)[]) => slots.filter((i) => i && i.status === 'earned' && i.awardState !== 'reversed').length;
 
-export function cycleLabel(c: AchievementCycle): string {
+export function cycleLabel(c: AchievementCycle, locale?: string): string {
+  const month = c.month ? monthLabelOf(c.month, locale) : '';
+  if (month) return c.name?.trim() ? `${month} — ${c.name.trim()}` : month;
   return c.name?.trim() ? c.name : `Cycle ${c.sequence}`;
 }
+function monthLabelOf(month: string, locale?: string) {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(locale ?? 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/** Earned and not reversed (the badge currently holds). */
+export const holdsAward = (i: AchievementInstance) => i.status === 'earned' && i.awardState !== 'reversed';
 
 export function validateCriterion(c: AchievementCriterion): string | null {
   switch (c.kind) {
@@ -164,9 +208,10 @@ export function validateCriterion(c: AchievementCriterion): string | null {
     case 'goals': return c.goalIds?.length ? null : 'Choose at least one goal.';
     case 'points': return Number.isInteger(c.points) && (c.points ?? 0) > 0 ? null : 'Enter a whole number of points greater than zero.';
     case 'manual': return c.label?.trim() ? null : 'Describe what you will confirm.';
+    case 'habits': return c.habitIds?.length ? (c.measure ? null : 'Choose what to count.') : 'Choose at least one habit.';
   }
 }
 
 export const CRITERION_LABEL: Record<AchievementCriterion['kind'], string> = {
-  projects: 'Complete projects', milestones: 'Complete milestones', points: 'Earn points', goals: 'Achieve Destiny goals', manual: 'Confirm it myself',
+  projects: 'Complete projects', milestones: 'Complete milestones', points: 'Earn points', goals: 'Achieve financial goals', manual: 'Confirm it myself', habits: 'Track habits',
 };

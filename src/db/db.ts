@@ -1,4 +1,4 @@
-import Dexie, { type Table } from 'dexie';
+import Dexie, { type Table, type Transaction } from 'dexie';
 import type * as T from '../domain/types';
 
 /**
@@ -17,11 +17,35 @@ export const SYNCED_TABLES = [
   'achievements', 'images',
   // Revision 1.1 (database version 2)
   'subcategories', 'achievementDefinitions', 'achievementCycles', 'achievementInstances', 'achievementProgress',
+  // Revision 1.2 (database version 3)
+  'habits', 'habitLogs', 'achievementCategories',
 ] as const;
 export type SyncedTable = (typeof SYNCED_TABLES)[number];
 
 /** The synchronised tables of database version 1 (used by the version 2 upgrade). */
 const V1_SYNCED_TABLES = SYNCED_TABLES.slice(0, 24);
+/** The synchronised tables of database version 2 (used by the version 3 upgrade). */
+const V2_SYNCED_TABLES = SYNCED_TABLES.slice(0, 29);
+
+/** Store a complete local recovery snapshot of the tables as they are before an upgrade. */
+async function preMigrationSnapshot(tx: Transaction, tables: readonly string[], fromSchema: number, label: string) {
+  // One upgrade can run several version steps (e.g. 1 → 3): one snapshot, of the original data, is enough.
+  const marked = tx as Transaction & { __aurumSnapshot?: boolean };
+  if (marked.__aurumSnapshot) return false;
+  marked.__aurumSnapshot = true;
+  const data: Record<string, any[]> = {};
+  for (const t of tables) data[t] = await tx.table(t).toArray();
+  if (!data.settings.length) return false; // brand-new database: nothing to preserve
+  const json = JSON.stringify({ format: 'aurum-backup', formatVersion: 1, schemaVersion: fromSchema, exportedAt: new Date().toISOString(), tables: data });
+  const id = `pre-migration-v${fromSchema + 1}-${Date.now().toString(36)}`;
+  await tx.table('backups').add({ id, createdAt: new Date().toISOString(), kind: 'pre_migration', reason: `Before upgrading to ${label} (automatic)`, sizeBytes: json.length });
+  await tx.table('recoveryData').add({ id, json });
+  // Earlier app versions skip records of tables they do not know while
+  // advancing the sync cursor. Re-read the shared dataset once from the start;
+  // records already held are recognised by revision and skipped.
+  await tx.table('meta').put({ key: 'sync.cursor', value: 0 });
+  return true;
+}
 
 /** Database version 1 schema (Aurum v1.0). Never edit: later versions only add. */
 export const V1_STORES: Record<string, string> = {
@@ -55,6 +79,15 @@ export const V1_STORES: Record<string, string> = {
   meta: 'key',
   backups: 'id, createdAt',
   recoveryData: 'id',
+};
+
+/** Tables added by database version 2 (Revision 1.1). Never edit. */
+export const V2_STORES_ADDED: Record<string, string> = {
+  subcategories: 'id, element, order',
+  achievementDefinitions: 'id',
+  achievementCycles: 'id, status, sequence',
+  achievementInstances: 'id, cycleId, definitionId, status',
+  achievementProgress: 'id, instanceId',
 };
 
 /** Tables whose records are append-only once written (never edited or deleted). */
@@ -106,6 +139,9 @@ export class AurumDB extends Dexie {
   achievementCycles!: Table<T.AchievementCycle, string>;
   achievementInstances!: Table<T.AchievementInstance, string>;
   achievementProgress!: Table<T.AchievementCriterionProgress, string>;
+  habits!: Table<T.Habit, string>;
+  habitLogs!: Table<T.HabitLog, string>;
+  achievementCategories!: Table<T.AchievementCategory, string>;
   // local-only
   outbox!: Table<OutboxEntry, string>;
   shadow!: Table<ShadowEntry, string>;
@@ -120,24 +156,17 @@ export class AurumDB extends Dexie {
     // Revision 1.1. Purely additive: new tables only; no existing table, index or
     // record is changed or removed. Before anything else, the upgrade stores a
     // complete local recovery snapshot of the version 1 data.
-    this.version(2).stores({
-      subcategories: 'id, element, order',
-      achievementDefinitions: 'id',
-      achievementCycles: 'id, status, sequence',
-      achievementInstances: 'id, cycleId, definitionId, status',
-      achievementProgress: 'id, instanceId',
+    this.version(2).stores(V2_STORES_ADDED).upgrade(async (tx) => {
+      await preMigrationSnapshot(tx, V1_SYNCED_TABLES, 1, 'Revision 1.1');
+    });
+    // Revision 1.2. Purely additive again: habits, habit logs and achievement
+    // subcategories. Existing records are untouched by the schema upgrade.
+    this.version(3).stores({
+      habits: 'id, status, order',
+      habitLogs: 'id, habitId, date',
+      achievementCategories: 'id, element, order',
     }).upgrade(async (tx) => {
-      const tables: Record<string, any[]> = {};
-      for (const t of V1_SYNCED_TABLES) tables[t] = await tx.table(t).toArray();
-      if (!tables.settings.length) return; // brand-new database: nothing to preserve
-      const json = JSON.stringify({ format: 'aurum-backup', formatVersion: 1, schemaVersion: 1, exportedAt: new Date().toISOString(), tables });
-      const id = `pre-migration-v2-${Date.now().toString(36)}`;
-      await tx.table('backups').add({ id, createdAt: new Date().toISOString(), kind: 'pre_migration', reason: 'Before upgrading to Revision 1.1 (automatic)', sizeBytes: json.length });
-      await tx.table('recoveryData').add({ id, json });
-      // Earlier app versions skipped records of tables they did not know while
-      // advancing the sync cursor. Re-read the shared dataset once from the
-      // start; records already held are recognised by revision and skipped.
-      await tx.table('meta').put({ key: 'sync.cursor', value: 0 });
+      await preMigrationSnapshot(tx, V2_SYNCED_TABLES, 2, 'Revision 1.2');
     });
   }
 }

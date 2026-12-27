@@ -11,31 +11,47 @@ import type { BudgetAllocation, BudgetPlan, IncomeSchedule } from '../../domain/
 import * as fin from '../../services/finance';
 import { moveAllocation } from '../../services/rewards';
 import { uid } from '../../db/repo';
+import { GOAL_TABS, GoalViews, type GoalTab } from './Destiny';
+import { MoonIcon } from '../icons';
 
-type Tab = 'forecast' | 'income' | 'history';
+type Tab = 'forecast' | GoalTab;
+type ForecastSection = 'forecast' | 'income' | 'history';
 
 /**
- * THE ORACLE (Revision 1.1): paycheck allocations only. Expenses, bills,
- * checklists, what-if scenarios and shortfall warnings were retired; their
- * stored records are preserved but no longer shown or used.
+ * THE ORACLE (Revision 1.2): paycheck allocations and financial goals (the
+ * former Destiny Map). Tabs, in order: Paycheck Forecast (default), Weekly
+ * View, Quarterly View, All Goals, Achieved. The paycheck forecast keeps its
+ * income schedules and overrides, and completed paycheck history.
  */
 export function Oracle() {
   const { data, sub, go } = useApp();
-  const tab: Tab = sub === 'income' || sub === 'history' ? sub : 'forecast';
+  const tab: Tab = GOAL_TABS.includes(sub as GoalTab) ? (sub as GoalTab) : 'forecast';
+  const section: ForecastSection = sub === 'income' || sub === 'history' ? sub : 'forecast';
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1><span className="sym">☽</span>{data.settings.moduleNames.oracle}</h1>
-          <p>Your next three paychecks — income, goal contributions and budgeted rewards.</p>
+          <h1><span className="sym"><MoonIcon size={26} /></span>{data.settings.moduleNames.oracle}</h1>
+          <p>Your paychecks and financial goals — income, contributions and budgeted rewards.</p>
         </div>
       </div>
       <Tabs<Tab> value={tab} onChange={(t) => go('oracle', t)} tabs={[
-        { value: 'forecast', label: 'Forecast' }, { value: 'income', label: 'Income' }, { value: 'history', label: 'Completed' },
+        { value: 'forecast', label: 'Paycheck Forecast' }, { value: 'weekly', label: 'Weekly View' }, { value: 'quarterly', label: 'Quarterly View' },
+        { value: 'all', label: 'All Goals' }, { value: 'achieved', label: 'Achieved' },
       ]} />
-      {tab === 'forecast' && <ForecastView />}
-      {tab === 'income' && <IncomeView />}
-      {tab === 'history' && <BudgetHistory />}
+      {tab === 'forecast' && (
+        <div className="stack">
+          <div className="chips" role="group" aria-label="Paycheck forecast sections">
+            {([['forecast', 'Next paychecks'], ['income', 'Income'], ['history', 'Past paychecks']] as const).map(([v, l]) => (
+              <button key={v} className={`chip ${section === v ? 'active' : ''}`} aria-pressed={section === v} onClick={() => go('oracle', v)}>{l}</button>
+            ))}
+          </div>
+          {section === 'forecast' && <ForecastView />}
+          {section === 'income' && <IncomeView />}
+          {section === 'history' && <BudgetHistory />}
+        </div>
+      )}
+      {tab !== 'forecast' && <GoalViews tab={tab} />}
     </div>
   );
 }

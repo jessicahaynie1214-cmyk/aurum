@@ -87,6 +87,11 @@ async function main() {
   check('Setup completes into the Treasury', await page.getByText('E2E Checking').first().isVisible().catch(() => false) || (await page.locator('main').innerText()).includes('Treasury'));
   await page.screenshot({ path: join(shots, 'ipad-landscape-treasury.png') });
 
+  // Primary navigation (Revision 1.2): four modules in order, line icons
+  const navLabels = (await page.locator('nav.bottomnav a.navbtn').allInnerTexts()).map((t) => t.trim());
+  check('Navigation: Treasury, Oracle, Quests, Bazaar (no Destiny or Grimoire)', navLabels.join('|') === 'The Treasury|The Oracle|Quests|The Bazaar', navLabels.join('|'));
+  check('Navigation icons are drawn (four SVGs)', (await page.locator('nav.bottomnav a.navbtn svg').count()) === 4);
+
   // Oracle forecast
   await page.goto(`${BASE}#/oracle`);
   await page.waitForTimeout(400);
@@ -94,26 +99,69 @@ async function main() {
   check('Oracle shows paycheck forecast with Unallocated Income', /Unallocated Income/.test(oracle) && /\$2,000\.00/.test(oracle), oracle.slice(0, 400).replace(/\n/g, ' | '));
   const oTabs = (await page.getByRole('tab').allInnerTexts()).join('|');
   check('Oracle has no Expenses, Checklist or What-if tabs', !/What-if|Checklist|Expenses/i.test(oTabs), oTabs);
+  check('Oracle tabs: Paycheck Forecast, Weekly View, Quarterly View, All Goals, Achieved', oTabs === 'Paycheck Forecast|Weekly View|Quarterly View|All Goals|Achieved', oTabs);
+  await page.getByRole('button', { name: 'Income', exact: true }).click();
+  check('Paycheck Forecast keeps the income schedules', /salary/i.test(await page.locator('main').innerText()));
+  await page.getByRole('button', { name: 'Next paychecks', exact: true }).click();
   check('Oracle never calls income affordable, safe or available', !/affordable|safe to spend|available to spend|safe to use/i.test(oracle));
   await page.screenshot({ path: join(shots, 'ipad-landscape-oracle.png') });
 
-  // Destiny tab order
-  await page.goto(`${BASE}#/destiny`);
+  // Old Destiny links open the Oracle's goal views
+  await page.goto(`${BASE}#/destiny/quarterly`);
   await page.waitForTimeout(300);
-  const dTabs = (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim());
-  check('Destiny tabs: Weekly, Quarterly, All Goals, Achieved', dTabs.join('|') === 'Weekly View|Quarterly View|All Goals|Achieved', dTabs.join('|'));
+  const sel = (await page.getByRole('tab', { selected: true }).innerText()).trim();
+  check('Old #/destiny link opens the Oracle (Quarterly View)', sel === 'Quarterly View' && page.url().endsWith('#/oracle/quarterly'), `${sel} · ${page.url().split('#')[1]}`);
 
-  // Grimoire: routine points + project milestone award exactly once
+  // Quests (formerly the Grimoire)
   await page.goto(`${BASE}#/grimoire`);
   await page.waitForTimeout(300);
   const gTabs = (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim());
-  check('Grimoire tabs: Routine Points, Projects, Ledger, Achievements, Completed', gTabs.join('|') === 'Routine Points|Projects|Ledger|Achievements|Completed', gTabs.join('|'));
-  check('Grimoire opens on Routine Points', await page.getByLabel('Points earned').isVisible());
-  await page.goto(`${BASE}#/grimoire/routine`);
+  check('Old #/grimoire link opens Quests', page.url().endsWith('#/quests'), page.url().split('#')[1]);
+  check('Quests tabs: Habit Tracker, Routine, Projects, Achievements, Ledger, Completed', gTabs.join('|') === 'Habit Tracker|Routine|Projects|Achievements|Ledger|Completed', gTabs.join('|'));
+  check('Quests opens on the Habit Tracker', (await page.getByRole('tab', { selected: true }).innerText()).trim() === 'Habit Tracker');
+
+  // Habit Tracker: checkbox and numeric habits, no points
+  await page.getByRole('button', { name: 'New habit' }).first().click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('E2E Walk');
+  await dialog(page).getByRole('button', { name: 'Save' }).click();
+  await page.getByText('E2E Walk').first().waitFor();
+  const todayCell = page.locator('.card', { hasText: 'E2E Walk' }).locator('.hcell.today');
+  await todayCell.click(); await page.waitForTimeout(300);
+  check('Checkbox habit: tapping today logs it', await todayCell.getAttribute('aria-pressed') === 'true');
+  await todayCell.click(); await page.waitForTimeout(300);
+  check('Checkbox habit: tapping again undoes it (never counts twice)', await todayCell.getAttribute('aria-pressed') === 'false');
+  await todayCell.click(); await page.waitForTimeout(300);
+  const fut = page.locator('.card', { hasText: 'E2E Walk' }).locator('.hcell.future');
+  check('Future dates cannot be logged', (await fut.count()) === 0 || await fut.first().isDisabled());
+  await page.getByRole('button', { name: 'New habit' }).first().click();
+  await dialog(page).getByLabel('Name', { exact: true }).fill('E2E Reading');
+  await dialog(page).getByRole('button', { name: 'Amount (e.g. minutes)', exact: true }).click();
+  await dialog(page).getByLabel('Unit').fill('pages');
+  await dialog(page).getByRole('button', { name: 'Save' }).click();
+  await page.getByText('E2E Reading').first().waitFor();
+  await page.locator('.card', { hasText: 'E2E Reading' }).getByRole('button', { name: 'Log a session' }).click();
+  await dialog(page).getByLabel('Amount in pages').fill('12');
+  await dialog(page).getByRole('button', { name: 'Add session' }).click();
+  await page.waitForTimeout(300);
+  await dialog(page).getByLabel('Amount in pages').fill('8');
+  await dialog(page).getByRole('button', { name: 'Add session' }).click();
+  await page.waitForTimeout(300);
+  check('Numeric habit: two sessions on one date', /20 pages in 2 sessions/.test(await dialog(page).innerText()));
+  await dialog(page).getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Month', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous month' }).click();
+  const back = await page.getByRole('button', { name: 'This month' }).isVisible();
+  await page.getByRole('button', { name: 'This month' }).click();
+  check('Month view navigates, with a this-month shortcut', back && (await page.locator('.habit-grid.month').count()) === 2);
+  await page.getByRole('button', { name: 'Week', exact: true }).click();
+  await page.screenshot({ path: join(shots, 'ipad-landscape-habits.png') });
+
+  // Routine points + project milestone award exactly once
+  await page.goto(`${BASE}#/quests/routine`);
   await page.getByLabel('Points earned').fill('120');
   await page.getByRole('button', { name: 'Record points' }).click();
   check('Routine points recorded', await toastSeen(page, '+120 points recorded'));
-  await page.goto(`${BASE}#/grimoire/projects`);
+  await page.goto(`${BASE}#/quests/projects`);
   await page.getByRole('button', { name: 'New project' }).click();
   await dialog(page).getByLabel('Project name').fill('E2E Project');
   await dialog(page).getByRole('button', { name: 'Add milestone' }).click();
@@ -127,8 +175,8 @@ async function main() {
   await page.waitForTimeout(300); await ms.click(); await page.waitForTimeout(400); await ms.click();
   check('Re-completing a milestone does not award again', await toastSeen(page, 'already awarded'));
   const orb = await page.locator('.points-orb .big').innerText();
-  check('Point balance = 150', orb.trim() === '150', `got ${orb}`);
-  await page.screenshot({ path: join(shots, 'ipad-landscape-grimoire.png') });
+  check('Point balance = 150 (habits awarded nothing)', orb.trim() === '150', `got ${orb}`);
+  await page.screenshot({ path: join(shots, 'ipad-landscape-quests.png') });
 
   // Bazaar: add, budget, confirm
   await page.goto(`${BASE}#/bazaar`);
@@ -149,13 +197,13 @@ async function main() {
     await page.getByRole('button', { name: 'I bought it' }).click();
     await dialog(page).getByRole('button', { name: 'Confirm purchase' }).click();
     check('Purchase confirmed', await toastSeen(page, 'Purchase confirmed'));
-    await page.goto(`${BASE}#/grimoire/ledger`);
+    await page.goto(`${BASE}#/quests/ledger`);
     const orb2 = await page.locator('.points-orb .big').innerText();
     check('Points after purchase = 125 (no double deduction)', orb2.trim() === '125', `got ${orb2}`);
   } else check('Reward budgeted and points reserved', false, 'reserve button disabled');
 
   // Achievements: ten definitions, a cycle, an award, the bonus
-  await page.goto(`${BASE}#/grimoire/achievements`);
+  await page.goto(`${BASE}#/quests/achievements`);
   await page.getByRole('button', { name: 'Achievement Library', exact: true }).click();
   for (let i = 0; i < 10; i++) {
     await page.getByRole('button', { name: 'New achievement' }).click();
@@ -176,7 +224,14 @@ async function main() {
   check('Ten achievements in the library', (await page.locator('.lib-grid .card').count()) === 10);
   await page.getByRole('button', { name: 'Active Cycle', exact: true }).click();
   await page.getByRole('button', { name: 'Build a cycle' }).click();
-  for (let i = 0; i < 10; i++) await page.getByLabel(`Slot ${i + 1}`, { exact: true }).selectOption({ label: `E2E Badge ${i}` });
+  const draftTitled = await page.getByText(/^Draft: [A-Z][a-z]+ \d{4}$/).first().waitFor({ timeout: 4000 }).then(() => true).catch(() => false);
+  check('A new draft is assigned to the current month', draftTitled);
+  for (let i = 0; i < 10; i++) {
+    await page.locator('.draft-slot').nth(i).getByRole('button', { name: 'Choose' }).click();
+    if (i === 1) check('Cycle picker marks achievements already in the cycle', await dialog(page).getByText('Already in this cycle').first().isVisible());
+    await dialog(page).locator('.list-item', { has: page.getByText(`E2E Badge ${i}`, { exact: true }) }).getByRole('button', { name: 'Choose' }).click();
+    await page.waitForTimeout(200);
+  }
   await page.getByRole('button', { name: 'Activate cycle' }).click();
   await dialog(page).getByRole('button', { name: 'Activate' }).click();
   await page.locator('.cycle-grid .slot-card').first().waitFor();
@@ -198,7 +253,7 @@ async function main() {
   const celebrated = await page.getByText(/complete$/).first().waitFor({ timeout: 4000 }).then(() => true).catch(() => false);
   check('Completing all ten shows a celebration (no automatic new cycle)', celebrated && await page.getByRole('button', { name: 'Not now' }).isVisible());
   if (celebrated) await page.getByRole('button', { name: 'Not now' }).click();
-  await page.goto(`${BASE}#/grimoire/ledger`);
+  await page.goto(`${BASE}#/quests/ledger`);
   await page.waitForTimeout(400);
   const ledgerText = await page.locator('main').innerText();
   check('Ledger shows one achievement award and one cycle bonus', (ledgerText.match(/Achievement award/g) ?? []).length === 1 && (ledgerText.match(/Cycle bonus/g) ?? []).length === 1);
@@ -206,7 +261,7 @@ async function main() {
   check('Points = 125 + 25 award + 100 bonus = 250', orb3.trim() === '250', `got ${orb3}`);
   await page.reload(); await page.waitForTimeout(800);
   check('Reload does not award again', (await page.locator('.points-orb .big').innerText()).trim() === '250');
-  await page.goto(`${BASE}#/grimoire/achievements`);
+  await page.goto(`${BASE}#/quests/achievements`);
   await page.getByRole('button', { name: 'Cycle History', exact: true }).click();
   check('Cycle history lists the completed cycle', await page.getByText('125 pts total').isVisible().catch(() => false) || (await page.locator('main').innerText()).includes('pts total'));
   await page.screenshot({ path: join(shots, 'ipad-landscape-cycle-history.png') });
@@ -250,7 +305,7 @@ async function main() {
   await page.reload();
   await page.waitForTimeout(800);
   check('App loads offline from the service worker', (await page.locator('main').innerText()).includes('E2E Checking'));
-  await page.goto(`${BASE}#/grimoire/routine`);
+  await page.goto(`${BASE}#/quests/routine`);
   await page.getByLabel('Points earned').fill('5');
   await page.getByRole('button', { name: 'Record points' }).click();
   check('Edits work offline (saved locally)', await toastSeen(page, '+5 points recorded'));
@@ -263,8 +318,8 @@ async function main() {
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.goto(`${BASE}#/treasury`); await page.waitForTimeout(400);
   await page.screenshot({ path: join(shots, 'ipad-portrait-treasury.png') });
-  await page.goto(`${BASE}#/destiny`); await page.waitForTimeout(300);
-  await page.screenshot({ path: join(shots, 'ipad-portrait-destiny.png') });
+  await page.goto(`${BASE}#/oracle/weekly`); await page.waitForTimeout(300);
+  await page.screenshot({ path: join(shots, 'ipad-portrait-oracle-weekly.png') });
 
   // Touch target size on iPad
   const small = await page.evaluate(() => [...document.querySelectorAll('button, a.navbtn, input[type=checkbox]')]
@@ -301,6 +356,23 @@ async function main() {
   await pp.screenshot({ path: join(shots, 'phone-bazaar-demo.png') });
   await pp.goto(`${BASE}#/oracle`); await pp.waitForTimeout(400);
   await pp.screenshot({ path: join(shots, 'phone-oracle-demo.png') });
+  const phoneNav = (await pp.locator('nav.bottomnav a.navbtn').allInnerTexts()).map((t) => t.trim());
+  check('Phone navigation: Treasury, Oracle, Quests, Bazaar', phoneNav.join('|') === 'Treasury|Oracle|Quests|Bazaar', phoneNav.join('|'));
+  const clipped = await pp.evaluate(() => [...document.querySelectorAll('nav.bottomnav a.navbtn span, .tabs .tab')].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+  check('Phone: navigation and tab labels are not clipped', clipped === 0, `${clipped} clipped`);
+  await pp.goto(`${BASE}#/quests`); await pp.waitForTimeout(500);
+  const qClip = await pp.evaluate(() => [...document.querySelectorAll('.tabs .tab')].filter((e) => { const r = e.getBoundingClientRect(); return e.scrollWidth > e.clientWidth + 1 || r.right > window.innerWidth; }).length);
+  check('Phone: all six Quests tabs fully visible', qClip === 0, `${qClip} cut off`);
+  await pp.screenshot({ path: join(shots, 'phone-quests-habits.png') });
+  const ovQ = await pp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check('Phone Habit Tracker has no horizontal overflow', ovQ <= 1, `${ovQ}px`);
+  await pp.goto(`${BASE}#/quests/achievements`); await pp.waitForTimeout(400);
+  await pp.getByRole('button', { name: 'Achievement Library', exact: true }).click(); await pp.waitForTimeout(300);
+  const libChips = await pp.locator('[aria-label="Collections"] .chip').allInnerTexts();
+  check('Library shows Fire, Water, Air and Earth collections (plus Unclassified)', ['All', 'Fire', 'Water', 'Air', 'Earth', 'Unclassified'].every((x, k) => (libChips[k] ?? '').startsWith(x)), libChips.join('|').replace(/\n/g, ''));
+  await pp.screenshot({ path: join(shots, 'phone-achievement-library.png') });
+  const ovL = await pp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check('Phone library has no horizontal overflow', ovL <= 1, `${ovL}px`);
   const realCount = await pp.evaluate(() => new Promise((res) => { const r = indexedDB.open('aurum'); r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('accounts')) return res(0); const c = db.transaction('accounts').objectStore('accounts').count(); c.onsuccess = () => res(c.result); }; }));
   check('Demo data never enters the real database', realCount === 0, `real accounts ${realCount}`);
   const overflow = await pp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -317,16 +389,19 @@ async function main() {
     const raw = JSON.parse(readFileSync(process.env.AURUM_BACKUP, 'utf8'));
     // The version-1 schema, read from the source of truth (src/db/db.ts).
     const src = readFileSync(join(root, 'src', 'db', 'db.ts'), 'utf8');
-    const block = src.slice(src.indexOf('export const V1_STORES'), src.indexOf('};', src.indexOf('export const V1_STORES')));
-    const v1Stores = Object.fromEntries([...block.matchAll(/^\s*(\w+): '([^']*)'/gm)].map((m) => [m[1], m[2]]));
+    const readStores = (name) => { const b = src.slice(src.indexOf(`export const ${name}`), src.indexOf('};', src.indexOf(`export const ${name}`))); return Object.fromEntries([...b.matchAll(/^\s*(\w+): '([^']*)'/gm)].map((m) => [m[1], m[2]])); };
+    const v1Stores = readStores('V1_STORES');
     if (Object.keys(v1Stores).length !== 30) throw new Error('could not read V1_STORES');
+    const from = raw.schemaVersion;
+    const oldStores = from === 2 ? { ...v1Stores, ...readStores('V2_STORES_ADDED') } : v1Stores;
+    if (from === 2 && Object.keys(oldStores).length !== 35) throw new Error('could not read V2_STORES_ADDED');
     const rc = await browser.newContext({ viewport: { width: 1180, height: 820 } });
     const rp = await rc.newPage();
     const rw = watch(rp, 'real');
     await rp.goto(`${BASE}manifest.webmanifest`);
-    await rp.evaluate(async ({ stores, tables }) => {
+    await rp.evaluate(async ({ stores, tables, version }) => {
       await new Promise((res, rej) => {
-        const req = indexedDB.open('aurum', 10); // Dexie version 1 = IndexedDB version 10
+        const req = indexedDB.open('aurum', version); // Dexie version N = IndexedDB version N × 10
         req.onupgradeneeded = () => {
           const d = req.result;
           for (const [name, spec] of Object.entries(stores)) {
@@ -345,30 +420,47 @@ async function main() {
         };
         req.onerror = () => rej(req.error);
       });
-    }, { stores: v1Stores, tables: raw.tables });
+    }, { stores: oldStores, tables: raw.tables, version: from * 10 });
     await rp.goto(`${BASE}#/treasury`);
     await rp.waitForTimeout(1500);
     const info = await rp.evaluate(() => new Promise((res) => {
       const r = indexedDB.open('aurum');
       r.onsuccess = () => {
         const d = r.result; const out = { version: d.version };
-        const tx = d.transaction(['accounts', 'subcategories', 'ledger', 'rewards', 'backups', 'achievementDefinitions'], 'readonly');
-        let n = 0; const done = () => { if (++n === 6) res(out); };
-        for (const t of ['accounts', 'subcategories', 'ledger', 'rewards', 'backups', 'achievementDefinitions']) { const c = tx.objectStore(t).count(); c.onsuccess = () => { out[t] = c.result; done(); }; }
+        const names = ['accounts', 'subcategories', 'ledger', 'rewards', 'backups', 'achievementDefinitions', 'achievementInstances', 'images', 'habits'];
+        const tx = d.transaction(names, 'readonly');
+        let n = 0; const done = () => { if (++n === names.length) res(out); };
+        for (const t of names) { const c = tx.objectStore(t).count(); c.onsuccess = () => { out[t] = c.result; done(); }; }
       };
     }));
     console.log('real data after upgrade:', JSON.stringify(info));
-    check('Real data: database upgraded to version 2', info.version === 20);
-    check('Real data: counts preserved', info.accounts === raw.tables.accounts.length && info.ledger === raw.tables.ledger.length && info.rewards === raw.tables.rewards.length);
-    check('Real data: 34 subcategories, pre-upgrade recovery snapshot', info.subcategories === 34 && info.backups >= 1);
-    for (const r of ['treasury', 'oracle', 'destiny', 'grimoire', 'bazaar', 'grimoire/achievements', 'settings/categories', 'reports', 'backup']) {
+    const len = (t) => (raw.tables[t] ?? []).length;
+    check('Real data: database upgraded to version 3', info.version === 30);
+    check('Real data: counts preserved', info.accounts === len('accounts') && info.ledger === len('ledger') && info.rewards === len('rewards') && info.images === len('images') && (from === 1 || (info.achievementDefinitions === len('achievementDefinitions') && info.achievementInstances === len('achievementInstances'))));
+    check('Real data: subcategories kept, one pre-upgrade recovery snapshot', info.subcategories === (from === 1 ? 34 : len('subcategories')) && info.backups >= 1);
+    check('Real data: no habits invented', info.habits === 0);
+    for (const r of ['treasury', 'oracle', 'oracle/all', 'oracle/income', 'destiny', 'quests', 'grimoire', 'bazaar', 'quests/achievements', 'quests/projects', 'settings/categories', 'reports', 'backup']) {
       await rp.goto(`${BASE}#/${r}`); await rp.waitForTimeout(500);
       check(`Real data: ${r} renders`, (await rp.locator('main').innerText()).length > 40);
     }
-    await rp.goto(`${BASE}#/grimoire`); await rp.waitForTimeout(400);
+    await rp.goto(`${BASE}#/quests/routine`); await rp.waitForTimeout(400);
     const pts = (await rp.locator('.points-orb .big').innerText()).trim();
-    const expected = raw.tables.ledger.reduce((s, e) => s + (['routine_award', 'milestone_award', 'threshold_award', 'project_bonus', 'correction'].includes(e.type) ? e.points : 0), 0);
-    check('Real data: available points unchanged', raw.tables.reservations.length > 0 || pts === String(expected), `points ${pts === String(expected) ? 'match' : 'differ'}`);
+    // available = earned − spent − reserved (same rule as src/domain/points.ts)
+    let earned = 0, reserved = 0, spent = 0;
+    for (const e of raw.tables.ledger) {
+      if (['routine_award', 'milestone_award', 'threshold_award', 'project_bonus', 'achievement_award', 'cycle_bonus', 'correction'].includes(e.type)) earned += e.points;
+      else if (e.type === 'reward_reservation') reserved += e.points;
+      else if (e.type === 'reservation_release') reserved -= e.points;
+      else if (e.type === 'reward_consumption') { reserved -= e.points; spent += e.points; }
+    }
+    check('Real data: available points unchanged', pts === String(earned - spent - reserved), `points ${pts === String(earned - spent - reserved) ? 'match' : 'differ'}`);
+    const after = await rp.evaluate(() => new Promise((res) => { const r = indexedDB.open('aurum'); r.onsuccess = () => { const c = r.result.transaction('ledger').objectStore('ledger').count(); c.onsuccess = () => res(c.result); }; }));
+    check('Real data: opening the app awards nothing', after === len('ledger'));
+    if ((raw.tables.achievementCycles ?? []).some((c) => c.status === 'active' && !c.month)) {
+      await rp.goto(`${BASE}#/quests/achievements`); await rp.waitForTimeout(500);
+      await rp.getByRole('button', { name: 'Active Cycle', exact: true }).click(); await rp.waitForTimeout(300);
+      check('Real data: the active cycle asks which month it is for (no silent change)', await rp.getByText('Which month is this cycle for?').isVisible());
+    }
     check('No runtime errors (real data)', rw.errors.length === 0, rw.errors.slice(0, 3).join(' | ').slice(0, 300));
     check('No external network requests (real data)', rw.external.length === 0);
     await rc.close();

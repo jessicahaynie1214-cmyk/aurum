@@ -7,9 +7,13 @@ import * as fin from '../services/finance';
 import * as game from '../services/game';
 import * as rewards from '../services/rewards';
 import * as ach from '../services/achievements';
+import * as hs from '../services/habits';
 import { pointBalances } from '../domain/points';
 import { canonical } from './remote';
 import { SYNCED_TABLES, tableOf } from '../db/db';
+import { todayLocal as _today } from '../domain/dates';
+/** Cycles are assigned to the current month so they can be activated (Revision 1.2). */
+const MONTH = _today().slice(0, 7);
 
 const TODAY = '2026-01-01';
 
@@ -195,7 +199,7 @@ describe('cross-device synchronisation', () => {
     const cycleId = await ipad.run(async () => {
       const ids: string[] = [];
       for (let i = 0; i < 10; i++) { const d = { ...ach.newDefinition(), name: `A${i}`, reward: 10 }; d.criteria = [{ id: 'c1', kind: 'manual', label: 'x' }]; await ach.saveDefinition(d); ids.push(d.id); }
-      const c = await ach.createDraftCycle(ids);
+      const c = await ach.createDraftCycle(ids, undefined, MONTH);
       await ach.activateCycle(c.id);
       for (let i = 0; i < 9; i++) {
         const inst = (await db.achievementInstances.where('cycleId').equals(c.id).toArray()).find((x) => x.slot === i)!;
@@ -234,13 +238,55 @@ describe('cross-device synchronisation', () => {
     });
     await ipad.sync(); await phone.sync();
     server.online = false;
-    await ipad.run(async () => { const c = await ach.createDraftCycle(defs); await ach.activateCycle(c.id); });
-    await phone.run(async () => { const c = await ach.createDraftCycle(defs); await ach.activateCycle(c.id); });
+    await ipad.run(async () => { const c = await ach.createDraftCycle(defs, undefined, MONTH); await ach.activateCycle(c.id); });
+    await phone.run(async () => { const c = await ach.createDraftCycle(defs, undefined, MONTH); await ach.activateCycle(c.id); });
     server.online = true;
     await ipad.sync(); await phone.sync(); await ipad.sync();
     const active = [...server.rows.values()].filter((r) => r.tbl === 'achievementCycles' && !r.deleted && r.data.status === 'active');
     expect(active.length).toBe(1);
     for (const d of [ipad, phone]) expect(await d.run(async () => (await db.achievementCycles.toArray()).filter((c) => c.status === 'active').length)).toBe(1);
     expect(phone.engine.state.notices.some((n) => /duplicate/i.test(n.message))).toBe(true);
+  });
+
+  it('habits and habit entries synchronise; the same checkbox date ticked on two devices offline is one entry', async () => {
+    const { server, ipad, phone } = await twoDevices();
+    const h = await ipad.run(async () => { const h = { ...hs.newHabit(), name: 'Walk' }; await hs.saveHabit(h); return h; });
+    await ipad.sync(); await phone.sync();
+    server.online = false;
+    const day = _today();
+    await ipad.run(() => hs.toggleCheck(h.id, day, true));
+    await phone.run(() => hs.toggleCheck(h.id, day, true));
+    server.online = true;
+    await ipad.sync(); await phone.sync(); await ipad.sync();
+    for (const d of [ipad, phone]) expect(await d.run(() => db.habitLogs.count())).toBe(1);
+    expect(await ipad.dump()).toBe(await phone.dump());
+    expect((await phone.points()).available).toBe(100); // habits never award points
+  });
+
+  it('a habit-based achievement earned on both devices offline is paid once (monthly award key)', async () => {
+    const { server, ipad, phone } = await twoDevices();
+    const day = _today();
+    const { h, cycleId } = await ipad.run(async () => {
+      const h = { ...hs.newHabit(), name: 'Walk' }; await hs.saveHabit(h);
+      const ids: string[] = [];
+      const d0 = { ...ach.newDefinition(), name: 'Habit', reward: 15, criteria: [{ id: 'h', kind: 'habits' as const, habitIds: [h.id], measure: 'sessions' as const, target: 1 }] };
+      await ach.saveDefinition(d0); ids.push(d0.id);
+      for (let i = 1; i < 10; i++) { const d = { ...ach.newDefinition(), name: `A${i}` }; d.criteria = [{ id: 'c1', kind: 'manual', label: 'x' }]; await ach.saveDefinition(d); ids.push(d.id); }
+      const c = await ach.createDraftCycle(ids, undefined, MONTH);
+      await ach.activateCycle(c.id);
+      return { h, cycleId: c.id };
+    });
+    await ipad.sync(); await phone.sync();
+    server.online = false;
+    await ipad.run(async () => { await hs.toggleCheck(h.id, day, true); await ach.evaluateAchievements(); });
+    await phone.run(async () => { await hs.toggleCheck(h.id, day, true); await ach.evaluateAchievements(); });
+    server.online = true;
+    await ipad.sync(); await phone.sync(); await ipad.sync();
+    const rows = [...server.rows.values()].filter((r) => r.tbl === 'ledger' && !r.deleted && r.data.type === 'achievement_award');
+    expect(rows.length).toBe(1);
+    expect(rows[0].data.dedupeKey).toMatch(new RegExp(`:${MONTH}$`));
+    for (const d of [ipad, phone]) expect((await d.points()).available).toBe(115);
+    expect(await ipad.dump()).toBe(await phone.dump());
+    expect(cycleId).toBeTruthy();
   });
 });

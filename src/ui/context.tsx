@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { DataSet, Plan } from '../services/data';
 
-export type Route = 'treasury' | 'oracle' | 'destiny' | 'grimoire' | 'bazaar' | 'review' | 'settings' | 'sync' | 'backup' | 'reports' | 'setup';
+export type Route = 'treasury' | 'oracle' | 'quests' | 'bazaar' | 'review' | 'settings' | 'sync' | 'backup' | 'reports' | 'setup';
 
 export interface AppContext {
   data: DataSet;

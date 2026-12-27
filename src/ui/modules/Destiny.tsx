@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../context';
-import { Badge, Button, Callout, Card, DateInput, Empty, Field, Modal, MoneyInput, NumberInput, Progress, Select, Tabs, TextArea, TextInput, attempt, fmtDate, useConfirm } from '../components';
+import { Badge, Button, Callout, Card, DateInput, Empty, Field, Modal, MoneyInput, NumberInput, Progress, Select, TextArea, TextInput, attempt, fmtDate, useConfirm } from '../components';
 import { contributionOn, goalProgress, type GoalAnalysis } from '../../domain/goals';
 import { addDays, quarterEnd, quarterOf, quarterStart, weekday } from '../../domain/dates';
 import { isDebtType, type FinancialGoal, type GoalLink } from '../../domain/types';
@@ -8,34 +8,28 @@ import { addDependency, deleteGoal, newGoal, removeDependency, saveGoal, setGoal
 import { acknowledgeQuarter, carryGoalForward, unfinishedQuarterGoals } from '../../services/finance';
 import { analyseGoals } from '../../services/data';
 import { GOAL_TYPES } from '../util';
+import { DEFAULT_WEEK_START } from '../../services/defaults';
 
-type Tab = 'weekly' | 'quarterly' | 'all' | 'achieved';
-const TABS: Tab[] = ['weekly', 'quarterly', 'all', 'achieved'];
+export type GoalTab = 'weekly' | 'quarterly' | 'all' | 'achieved';
+export const GOAL_TABS: GoalTab[] = ['weekly', 'quarterly', 'all', 'achieved'];
 
 /**
- * THE DESTINY MAP (Revision 1.1). Observational: goals are Linked or Not
- * Linked; there are no on-track / behind / at-risk statuses or feasibility
- * warnings. Financial goals award no points directly.
+ * Financial goals (formerly the Destiny Map; part of the Oracle since Revision
+ * 1.2). Observational: goals are Linked or Not Linked; there are no on-track /
+ * behind / at-risk statuses or feasibility warnings. Goals award no points.
  */
-export function Destiny() {
-  const { data, sub, go, today } = useApp();
-  const tab: Tab = TABS.includes(sub as Tab) ? (sub as Tab) : 'weekly';
+export function GoalViews({ tab }: { tab: GoalTab }) {
+  const { data, today } = useApp();
   const [editing, setEditing] = useState<FinancialGoal | null>(null);
   const rollover = unfinishedQuarterGoals(data.goals, today);
   const showRollover = rollover.length > 0 && data.settings.lastQuarterAcknowledged !== quarterOf(today).key;
   return (
-    <div>
-      <div className="page-head">
-        <div>
-          <h1><span className="sym">✧</span>{data.settings.moduleNames.destiny}</h1>
-          <p>Your financial aspirations — targets, progress and planned contributions.</p>
-        </div>
+    <div className="stack">
+      <div className="row-between">
+        <span className="muted small">Financial goals — targets, progress and planned contributions.</span>
         <Button variant="primary" onClick={() => setEditing(newGoal(today))}>New goal</Button>
       </div>
       {showRollover && <Rollover goals={rollover} onRevise={setEditing} />}
-      <Tabs<Tab> value={tab} onChange={(t) => go('destiny', t)} tabs={[
-        { value: 'weekly', label: 'Weekly View' }, { value: 'quarterly', label: 'Quarterly View' }, { value: 'all', label: 'All Goals' }, { value: 'achieved', label: 'Achieved' },
-      ]} />
       {tab === 'weekly' && <WeeklyView />}
       {tab === 'quarterly' && <QuarterlyView />}
       {tab === 'all' && <AllGoals onEdit={setEditing} />}
@@ -57,7 +51,7 @@ export function weekStartOf(d: string, startsOn: number): string {
 
 function WeeklyView() {
   const { data, plan, today, money } = useApp();
-  const startsOn = data.settings.weekStartsOn ?? 0;
+  const startsOn = data.settings.weekStartsOn ?? DEFAULT_WEEK_START;
   const thisWeek = weekStartOf(today, startsOn);
   const [start, setStart] = useState(thisWeek);
   const end = addDays(start, 6);

@@ -17,6 +17,10 @@ export interface Reconciliation {
   snapshots: number;
   imageBytes: number;
   brokenLinks: string[];
+  /** Id of the active achievement cycle, if any. */
+  activeCycle: string | null;
+  /** Number of achievement award and cycle bonus events. */
+  awardEvents: number;
 }
 
 export function reconcile(b: Pick<BackupFile, 'tables'>): Reconciliation {
@@ -58,6 +62,20 @@ export function reconcile(b: Pick<BackupFile, 'tables'>): Reconciliation {
   for (const e of rows('ledger')) if (e.achievementInstanceId) need(insts.has(e.achievementInstanceId), `ledger ${e.id} → achievement ${e.achievementInstanceId}`);
   const activeCycles = rows('achievementCycles').filter((c) => c.status === 'active').length;
   need(activeCycles <= 1, `${activeCycles} active achievement cycles`);
+  // Revision 1.2 records
+  const habits = ids('habits'), achCats = ids('achievementCategories');
+  for (const l of rows('habitLogs')) need(habits.has(l.habitId), `habit entry ${l.id} → habit ${l.habitId}`);
+  for (const d of rows('achievementDefinitions')) {
+    if (d.categoryId) need(achCats.has(d.categoryId), `achievement definition ${d.id} → subcategory ${d.categoryId}`);
+    if (d.imageId) need(images.has(d.imageId), `achievement definition ${d.id} → badge ${d.imageId}`);
+    for (const c of d.criteria ?? []) for (const h of c.habitIds ?? []) need(habits.has(h), `achievement definition ${d.id} → habit ${h}`);
+  }
+  const ledgerIds = new Set(rows('ledger').map((e) => e.id));
+  for (const i of rows('achievementInstances')) {
+    if (i.awardEventId) need(ledgerIds.has(i.awardEventId), `achievement ${i.id} → award ${i.awardEventId}`);
+    for (const r of [...(i.reversalEventIds ?? []), ...(i.reinstatementEventIds ?? [])]) need(ledgerIds.has(r), `achievement ${i.id} → correction ${r}`);
+  }
+  for (const c of rows('achievementCycles')) if (c.bonusEventId) need(ledgerIds.has(c.bonusEventId), `cycle ${c.id} → bonus ${c.bonusEventId}`);
 
   return {
     counts,
@@ -69,5 +87,7 @@ export function reconcile(b: Pick<BackupFile, 'tables'>): Reconciliation {
     snapshots: rows('snapshots').length,
     imageBytes: rows('images').reduce((s, i) => s + (i.dataUrl?.length ?? 0), 0),
     brokenLinks: broken,
+    activeCycle: rows('achievementCycles').find((c) => c.status === 'active')?.id ?? null,
+    awardEvents: rows('ledger').filter((e) => e.type === 'achievement_award' || e.type === 'cycle_bonus').length,
   };
 }

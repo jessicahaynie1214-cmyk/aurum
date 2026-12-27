@@ -157,3 +157,46 @@ Superseded v1.0 rows above (expenses, checklist, what-if, debt plan, affordabili
 | §14–16 Sync: one active cycle, no duplicate awards | ✅ Y, Q |
 | §17 Old achievements become definitions; none in a cycle; no awards | ✅ R, M |
 | Server rule changes (0002) applied in your Supabase project | ⚠️ Must be run by you in the SQL Editor before updating (README §3.9) |
+
+## Revision 1.2 (December 2026)
+
+Test keys added: H = Revision 1.2 services (`src/services/revision12.test.ts`, isolated fixtures), M = migration (version 1 → 3 and 2 → 3, plus the optional real-backup run), Y = sync engine, E = browser end-to-end (including the optional real-backup run).
+The navigation rows for the Destiny Map and the Grimoire above are superseded: both are now inside the Oracle and Quests.
+
+| Requirement | Status |
+|---|---|
+| Git checkpoint before changes (`checkpoint/v1.1-pre-revision-1.2`); backup and restore verified in isolation | ✅ M, H, E |
+| Non-destructive, versioned, idempotent migration; no awards replayed; ids, images and links unchanged | ✅ M (earlier records byte-identical, one snapshot), H §10.1, E (real data: counts, images, points, nothing awarded on open) |
+| Reconciliation before and after: counts, balances, points, reservations, images, active cycle, links, awards | ✅ M, H §10.1 (`reconcile()` incl. habit, award and correction links) |
+| Active 1.1 cycle without a month is never changed silently; user assigns the month (future month → draft) | ✅ M, H, E |
+| Navigation: Treasury (tree), Oracle (moon), Quests (sword), Bazaar (purse), in order; purple theme kept | ✅ E |
+| No standalone Destiny or Grimoire; old links resolve (`#/destiny/*` → Oracle, `#/grimoire/*` → Quests) | ✅ H, E |
+| Oracle tabs: Paycheck Forecast (default), Weekly View, Quarterly View, All Goals, Achieved | ✅ E |
+| Goals, contributions, overrides, allocations unchanged; Unallocated Income incl. negatives; no duplicate weekly contributions; completed goals historical | ✅ H, D, E |
+| Quests tabs: Habit Tracker (default), Routine, Projects, Achievements, Ledger, Completed | ✅ E |
+| Habits: checkbox and numeric; daily, weekdays, weekly target, monthly target | ✅ H, E |
+| Week and month views with navigation; planned / flexible / logged / not-applicable days distinct | ✅ E (week, month, legend) |
+| Repeated checkbox tap never adds a completion; several numeric sessions per date; distinct dates | ✅ H, Y, E |
+| No future dates; backdating, editing and undo change progress; pause and archive keep history | ✅ H, E |
+| Habits never award points; no streaks, penalties or reminders | ✅ H, E (balance unchanged) |
+| Project order: overdue, then today/future ascending, then undated; ties by creation; re-sorts on edit; completed → Completed; no deadline penalty | ✅ H |
+| Habit criteria: sessions, dates, consecutive days, weekly minimum for N weeks, total quantity with unit validation; each / combined; no double counting | ✅ H |
+| Habit logs count from the start of the cycle's month, never from other months | ✅ H |
+| Existing criteria and reuse settings preserved; point targets count from activation | ✅ H, R |
+| Awards automatic and once; zero-point badges; 9 earned → no bonus, 10th → bonus once; refresh, retry, reload, offline and sync cannot duplicate; spending ignored | ✅ H, Y, E |
+| Monthly cycles: month `YYYY-MM`, exactly ten, one active, manual activation only within its month, future drafts | ✅ H, E |
+| Month end: unfinished cycle closes Incomplete; awards kept; no bonus or penalty; never reopened | ✅ H |
+| Early completion waits for the next month; no second bonus in a month; reset keeps history; replacement never pays a definition twice | ✅ H |
+| Replace only unearned; no duplicate definition in a cycle | ✅ H |
+| Corrections: live recompute; review list; reversal needs confirmation showing points and available/reserved impact; original award kept with linked correction; reinstate without duplicate; no automatic debit | ✅ H 🟡 (confirmation dialog checked by hand, not in e2e) |
+| No reservation or balance corruption from corrections | ✅ H |
+| Library: Fire, Water, Air, Earth with optional subcategories; Unclassified visible and never auto-classified | ✅ H, E (phone collections) |
+| Types Recurring / Special / One-time; earned One-time hidden by default, unavailable for awards, visible in history | ✅ H |
+| Search, favourites, type and collection filters, sorting, archive / unarchive; cycle picker uses the same filters and shows eligibility | ✅ H, E (picker marks "Already in this cycle") |
+| Badge detail: earned count (incl. zero-point, after corrections) and history by year and month; one definition, distinct records | ✅ H |
+| Archiving and edits never change instances, snapshots, points or balances | ✅ H |
+| Backup, restore, export and sync include the new tables | ✅ H, Y, X (Habits and Habit entries sheets) |
+| Phone: touch-sized controls, labels not clipped, no horizontal scroll, tabs wrap; PWA, offline and larger-screen smoke test | ✅ E |
+| Regression of unaffected flows; square images; no to-do lists, reminders or financial advice | ✅ all suites |
+| Server changes | ✅ none needed (existing owner-only function accepts the new tables; SQL suite still passes) |
+| Production deploy | ⏸ Waiting for your authorisation (branch `revision-1.2`, not merged to `main`) |

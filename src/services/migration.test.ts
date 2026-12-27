@@ -3,40 +3,43 @@ import 'fake-indexeddb/auto';
 import { existsSync, readFileSync } from 'node:fs';
 import Dexie from 'dexie';
 import { describe, expect, it } from 'vitest';
-import { AurumDB, SYNCED_TABLES, V1_STORES, db, useDatabase } from '../db/db';
+import { AurumDB, SYNCED_TABLES, V1_STORES, V2_STORES_ADDED, db, useDatabase } from '../db/db';
 import { ensureInitialised, loadAll, buildPlan } from './data';
 import { exportAll } from './backup';
 import { reconcile } from './reconcile';
 import { setAutoRecovery } from './recovery';
+import { assignMonthToActive, evaluateAchievements } from './achievements';
 
 /**
- * Database version 1 → 2 (Revision 1.1) migration, run exactly as on a device:
- * a genuine version-1 IndexedDB database is written with the v1.0 schema, then
+ * Database migrations, run exactly as on a device: a genuine version-1 or
+ * version-2 IndexedDB database is written with that version's schema, then
  * opened by the current code (Dexie upgrade + data migration).
  *
- * Always runs on a small synthetic dataset. With AURUM_BACKUP=/path/to/backup.json
- * it also migrates a real v1.0 backup in an isolated in-memory database and
- * prints aggregate counts only.
+ * Always runs on small synthetic datasets. With AURUM_BACKUP=/path/to/backup.json
+ * it also migrates a real backup (v1.0 or v1.1) in an isolated in-memory
+ * database and prints aggregate counts only.
  */
 setAutoRecovery(false);
 const V1_TABLES = SYNCED_TABLES.slice(0, 24);
+const V2_TABLES = SYNCED_TABLES.slice(0, 29);
 
-async function writeV1(name: string, tables: Record<string, any[]>, meta: { key: string; value: unknown }[] = []) {
-  const v1 = new Dexie(name);
-  v1.version(1).stores(V1_STORES);
-  await v1.open();
-  for (const t of V1_TABLES) if (tables[t]?.length) await v1.table(t).bulkAdd(tables[t]);
-  if (meta.length) await v1.table('meta').bulkPut(meta);
-  v1.close();
+async function writeOld(version: 1 | 2, name: string, tables: Record<string, any[]>, meta: { key: string; value: unknown }[] = []) {
+  const old = new Dexie(name);
+  old.version(1).stores(V1_STORES);
+  if (version === 2) old.version(2).stores(V2_STORES_ADDED);
+  await old.open();
+  for (const t of version === 1 ? V1_TABLES : V2_TABLES) if (tables[t]?.length) await old.table(t).bulkAdd(tables[t]);
+  if (meta.length) await old.table('meta').bulkPut(meta);
+  old.close();
 }
 
-async function migrate(name: string, tables: Record<string, any[]>) {
-  await writeV1(name, tables, [{ key: 'sync.cursor', value: 4242 }]);
+async function migrate(name: string, tables: Record<string, any[]>, from: 1 | 2 = 1) {
+  await writeOld(from, name, tables, [{ key: 'sync.cursor', value: 4242 }]);
   const before = reconcile({ tables } as any);
   const d = new AurumDB(name);
   useDatabase(d);
   await d.open();
-  expect(d.verno).toBe(2);
+  expect(d.verno).toBe(3);
   await ensureInitialised();
   await ensureInitialised(); // second start: nothing more happens
   const after = await exportAll(db);
@@ -45,28 +48,34 @@ async function migrate(name: string, tables: Record<string, any[]>) {
 
 const sortById = (a: any[]) => [...a].sort((x, y) => String(x.id).localeCompare(String(y.id)));
 
-async function checkPreserved(tables: Record<string, any[]>, after: Awaited<ReturnType<typeof exportAll>>, d: AurumDB) {
-  // Every v1 record except the settings row is byte-for-byte unchanged.
-  for (const t of V1_TABLES) {
+async function checkPreserved(tables: Record<string, any[]>, after: Awaited<ReturnType<typeof exportAll>>, d: AurumDB, from: 1 | 2 = 1) {
+  const oldTables = from === 1 ? V1_TABLES : V2_TABLES;
+  // Every earlier record except the settings row is byte-for-byte unchanged.
+  for (const t of oldTables) {
     if (t === 'settings') continue;
     expect(sortById((after.tables as any)[t]), `table ${t}`).toEqual(sortById(tables[t] ?? []));
   }
-  // Settings: only the two migration markers (and edit time) are added.
-  const { subcategoriesSeeded, schemaVersion, updatedAt: _u, ...rest } = after.tables.settings[0] as any;
-  const { schemaVersion: _sv, updatedAt: _u0, ...orig } = tables.settings[0];
+  // Settings: only the migration markers, week start (Monday, only if never
+  // chosen) and the Grimoire→Quests name (only if never renamed) change.
+  const { subcategoriesSeeded, schemaVersion, rev12Migrated, weekStartsOn, moduleNames, updatedAt: _u, ...rest } = after.tables.settings[0] as any;
+  const { schemaVersion: _sv, updatedAt: _u0, subcategoriesSeeded: _ss, weekStartsOn: wk0, moduleNames: mn0, ...orig } = tables.settings[0];
   expect(rest).toEqual(orig);
   expect(subcategoriesSeeded).toBe(true);
-  expect(schemaVersion).toBe(2);
-  // Recovery snapshot of the version-1 data, taken before migrating.
+  expect(rev12Migrated).toBe(true);
+  expect(schemaVersion).toBe(3);
+  expect(weekStartsOn).toBe(wk0 ?? 1);
+  expect(moduleNames).toEqual({ ...mn0, grimoire: mn0.grimoire === 'The Grimoire' ? 'Quests' : mn0.grimoire });
+  // One recovery snapshot of the original data, taken before migrating.
   const pre = (await d.backups.toArray()).filter((b) => b.kind === 'pre_migration');
   expect(pre.length).toBe(1);
   const snap = JSON.parse((await d.recoveryData.get(pre[0].id))!.json);
-  for (const t of V1_TABLES) expect(sortById(snap.tables[t]), `snapshot ${t}`).toEqual(sortById(tables[t] ?? []));
+  expect(snap.schemaVersion).toBe(from);
+  for (const t of oldTables) expect(sortById(snap.tables[t]), `snapshot ${t}`).toEqual(sortById(tables[t] ?? []));
   // Sync re-reads the shared dataset once.
   expect((await d.meta.get('sync.cursor'))!.value).toBe(0);
 }
 
-describe('version 1 → 2 migration', () => {
+describe('version 1 → 3 migration (directly from v1.0)', () => {
   it('preserves every record, seeds 34 subcategories once, copies achievements, awards nothing', async () => {
     const tables: Record<string, any[]> = {
       settings: [{ id: 'app', schemaVersion: 1, appName: 'Aurum', currency: 'USD', locale: 'en-US', theme: 'midnight', setupComplete: true, pointsPerDollarMilli: 1000, cashCushion: 0, moduleNames: { treasury: 'T', oracle: 'O', destiny: 'D', grimoire: 'G', bazaar: 'B' }, updatedAt: '2026-01-01T00:00:00Z' }],
@@ -93,29 +102,101 @@ describe('version 1 → 2 migration', () => {
   });
 });
 
+/** A version-2 (Revision 1.1) dataset with an active cycle that has no month, as on devices before 1.2. */
+function v2Dataset() {
+  const act = '2026-12-20T10:00:00.000Z';
+  const defs = Array.from({ length: 10 }, (_, i) => ({ id: `d${i}`, name: `A${i}`, criteria: [{ id: 'c1', kind: 'manual', label: 'Do it' }], logic: 'all', reward: 10, imageId: i === 0 ? 'img1' : undefined, createdAt: '' }));
+  return {
+    settings: [{ id: 'app', schemaVersion: 2, subcategoriesSeeded: true, appName: 'Aurum', currency: 'USD', locale: 'en-US', setupComplete: true, pointsPerDollarMilli: 1000, cashCushion: 0, moduleNames: { treasury: 'The Treasury', oracle: 'The Oracle', destiny: 'The Destiny Map', grimoire: 'The Grimoire', bazaar: 'The Bazaar' }, updatedAt: '2026-12-01T00:00:00Z' }],
+    accounts: [{ id: 'a', name: 'A', type: 'checking', balance: 777, balanceDate: '2026-12-01', active: true, createdAt: '' }],
+    ledger: [{ id: 'l1', date: '2026-12-01', createdAt: '2026-12-01T00:00:00Z', type: 'routine_award', points: 40 }],
+    images: [{ id: 'img1', dataUrl: 'data:image/png;base64,AAAA', mime: 'image/png', createdAt: '' }],
+    subcategories: [{ id: 'sub-fire-beauty', element: 'fire', name: 'Beauty', order: 0 }],
+    achievementDefinitions: defs,
+    achievementCycles: [{ id: 'cyc', name: 'January', sequence: 1, status: 'active', bonus: 100, createdAt: act, activatedAt: act }],
+    achievementInstances: defs.map((d, i) => ({ id: `i${i}`, cycleId: 'cyc', definitionId: d.id, slot: i, status: 'pending', activatedAt: act, snapshot: { name: d.name, criteria: d.criteria, logic: 'all', reward: 10 }, createdAt: act })),
+  } as Record<string, any[]>;
+}
+
+describe('version 2 → 3 migration (Revision 1.1 → 1.2)', () => {
+  it('adds habit tables, keeps every record and the active cycle, changes only the agreed settings, awards nothing', async () => {
+    const tables = v2Dataset();
+    const { before, after, rec, d } = await migrate(`mig2-${Date.now()}`, tables, 2);
+    await checkPreserved(tables, after, d, 2);
+    expect(after.tables.settings[0].weekStartsOn).toBe(1);
+    expect(after.tables.settings[0].moduleNames.grimoire).toBe('Quests');
+    expect(rec.points).toEqual(before.points);
+    expect(rec.brokenLinks).toEqual([]);
+    expect(rec.activeCycle).toBe('cyc');
+    expect(after.tables.habits).toEqual([]);
+    expect(after.tables.habitLogs).toEqual([]);
+    expect(after.tables.achievementCategories).toEqual([]);
+    // No month is assigned silently.
+    expect(after.tables.achievementCycles[0].month).toBeUndefined();
+    // Evaluation on startup awards nothing (nothing was confirmed).
+    await evaluateAchievements('2026-12-27');
+    expect(await db.ledger.count()).toBe(1);
+    expect((await db.achievementCycles.get('cyc'))!.status).toBe('active');
+    // The user's choice: the cycle is for January 2027 → it returns to a draft, all ten kept.
+    await assignMonthToActive('cyc', '2027-01', '2026-12-27');
+    const c = (await db.achievementCycles.get('cyc'))!;
+    expect(c).toMatchObject({ status: 'draft', month: '2027-01', name: 'January', bonus: 100 });
+    expect(c.activatedAt).toBeUndefined();
+    const insts = await db.achievementInstances.where('cycleId').equals('cyc').toArray();
+    expect(insts.length).toBe(10);
+    expect(insts.every((i) => i.status === 'pending' && !i.activatedAt)).toBe(true);
+    expect(await db.ledger.count()).toBe(1);
+    d.close();
+  });
+  it('a renamed Grimoire and a chosen week start are kept', async () => {
+    const tables = v2Dataset();
+    tables.settings[0] = { ...tables.settings[0], weekStartsOn: 0, moduleNames: { ...tables.settings[0].moduleNames, grimoire: 'My Book' } };
+    const { after, d } = await migrate(`mig2b-${Date.now()}`, tables, 2);
+    expect(after.tables.settings[0].weekStartsOn).toBe(0);
+    expect(after.tables.settings[0].moduleNames.grimoire).toBe('My Book');
+    d.close();
+  });
+});
+
 const file = process.env.AURUM_BACKUP;
-describe.skipIf(!file || !existsSync(file))('migrate a REAL v1.0 backup (isolated, aggregates only)', () => {
+describe.skipIf(!file || !existsSync(file))('migrate a REAL backup (isolated, aggregates only)', () => {
   it('reconciles counts, balances, points and relationships', async () => {
     const raw = JSON.parse(readFileSync(file!, 'utf8'));
-    expect(raw.schemaVersion).toBe(1);
-    const { before, after, rec, d } = await migrate(`real-${Date.now()}`, raw.tables);
-    await checkPreserved(raw.tables, after, d);
+    const from = raw.schemaVersion as 1 | 2;
+    expect([1, 2]).toContain(from);
+    const { before, after, rec, d } = await migrate(`real-${Date.now()}`, raw.tables, from);
+    await checkPreserved(raw.tables, after, d, from);
     expect(rec.accountBalances).toEqual(before.accountBalances);
     expect(rec.fundBalances).toEqual(before.fundBalances);
     expect(rec.points).toEqual(before.points);
     expect(rec.reservedPointsFromReservations).toBe(before.reservedPointsFromReservations);
     expect(rec.imageBytes).toBe(before.imageBytes);
     expect(rec.brokenLinks).toEqual([]);
-    for (const t of V1_TABLES) expect(rec.counts[t], t).toBe(before.counts[t]);
-    expect(rec.counts.subcategories).toBe(34);
-    expect(rec.counts.achievementDefinitions).toBe(before.counts.achievements);
-    expect(rec.counts.achievementCycles).toBe(0);
-    expect((after.tables.rewards as any[]).filter((r) => r.subcategoryId).length).toBe(0);
-    console.log(JSON.stringify({
-      counts: Object.fromEntries(Object.entries(rec.counts).filter(([, n]) => n > 0)),
+    expect(rec.activeCycle).toBe(before.activeCycle);
+    expect(rec.awardEvents).toBe(before.awardEvents);
+    for (const t of from === 1 ? V1_TABLES : V2_TABLES) expect(rec.counts[t], t).toBe(before.counts[t]);
+    if (from === 1) {
+      expect(rec.counts.subcategories).toBe(34);
+      expect(rec.counts.achievementDefinitions).toBe(before.counts.achievements);
+    }
+    const ledgerBefore = await db.ledger.count();
+    await evaluateAchievements();
+    const awardedOnStart = (await db.ledger.count()) - ledgerBefore;
+    const summary: Record<string, unknown> = {
+      from, counts: Object.fromEntries(Object.entries(rec.counts).filter(([, n]) => n > 0)),
       points: rec.points, accounts: Object.keys(rec.accountBalances).length, brokenLinks: rec.brokenLinks.length,
-      unchangedV1Tables: V1_TABLES.length - 1,
-    }));
+      awardedOnStart, settings: { weekStartsOn: after.tables.settings[0].weekStartsOn, grimoireIsQuests: after.tables.settings[0].moduleNames.grimoire === 'Quests' },
+    };
+    // The user's January 2027 cycle returns to a draft (their choice), nothing else changes.
+    const active = (await db.achievementCycles.toArray()).find((c) => c.status === 'active');
+    if (active && process.env.AURUM_CYCLE_MONTH) {
+      const pts = (await loadAll()).ledger.length;
+      await assignMonthToActive(active.id, process.env.AURUM_CYCLE_MONTH, '2026-12-27');
+      const c = (await db.achievementCycles.get(active.id))!;
+      const insts = await db.achievementInstances.where('cycleId').equals(active.id).toArray();
+      summary.cycleAfterChoice = { status: c.status, month: c.month, instances: insts.length, pending: insts.filter((i) => i.status === 'pending' && !i.activatedAt).length, ledgerUnchanged: (await db.ledger.count()) === pts, bonusUnchanged: c.bonus === active.bonus };
+    }
+    console.log(JSON.stringify(summary));
     d.close();
   });
 });

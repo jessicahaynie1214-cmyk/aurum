@@ -1,6 +1,6 @@
 import type { ApplicationSettings, Category, EffortLevel, Element, ThemeSettings } from '../domain/types';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const THEME_PRESETS: Record<string, ThemeSettings> = {
   midnight: {
@@ -47,7 +47,7 @@ export function defaultSettings(): ApplicationSettings {
     id: 'app',
     schemaVersion: SCHEMA_VERSION,
     appName: 'Aurum',
-    moduleNames: { treasury: 'The Treasury', oracle: 'The Oracle', destiny: 'The Destiny Map', grimoire: 'The Grimoire', bazaar: 'The Bazaar' },
+    moduleNames: { treasury: 'The Treasury', oracle: 'The Oracle', destiny: 'The Destiny Map', grimoire: 'Quests', bazaar: 'The Bazaar' },
     theme: structuredClone(THEME_PRESETS.midnight),
     currency: 'USD',
     locale: 'en-US',
@@ -82,4 +82,7 @@ export const defaultSubcategoryId = (el: Element, name: string) =>
   `sub-${el}-${name.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
 
 export const DEFAULT_CYCLE_BONUS = 100;
-export const DEFAULT_WEEK_START = 0;
+/** Monday (Revision 1.2, user-confirmed): weekly views and weekly habit targets run Monday–Sunday. */
+export const DEFAULT_WEEK_START = 1;
+/** Former default module name, renamed to Quests by the Revision 1.2 migration only if never customised. */
+export const LEGACY_GRIMOIRE_NAME = 'The Grimoire';

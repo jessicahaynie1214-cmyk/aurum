@@ -47,7 +47,7 @@ describe('Reports', () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await blob.arrayBuffer());
     const names = wb.worksheets.map((w) => w.name);
-    for (const n of ['Accounts', 'Savings funds', 'Snapshots', 'Paycheck forecast', 'Paycheck summary', 'Completed budgets', 'Goals', 'Projects', 'Points ledger', 'Achievements', 'Cycles', 'Rewards', 'Assumptions']) expect(names).toContain(n);
+    for (const n of ['Accounts', 'Savings funds', 'Snapshots', 'Paycheck forecast', 'Paycheck summary', 'Completed budgets', 'Goals', 'Projects', 'Points ledger', 'Achievements', 'Cycles', 'Habits', 'Habit entries', 'Rewards', 'Assumptions']) expect(names).toContain(n);
     expect(wb.getWorksheet('Accounts')!.getRow(2).getCell(3).value).toBe(1000);
     expect(assumptions(d, p, TODAY).some(([k]) => k.startsWith('Effective date'))).toBe(true);
   });

@@ -469,7 +469,12 @@ export interface Subcategory {
 // Revision 1.1: achievements and cycles
 // ---------------------------------------------------------------------------
 
-export type CriterionKind = 'projects' | 'milestones' | 'points' | 'goals' | 'manual';
+export type CriterionKind = 'projects' | 'milestones' | 'points' | 'goals' | 'manual' | 'habits';
+
+/** Revision 1.2 habit-linked measures (evidence only from logs dated in the cycle's month). */
+export type HabitMeasure = 'sessions' | 'dates' | 'consecutive' | 'weekly' | 'quantity';
+/** With several linked habits: each habit must reach the target, or their activity is combined. */
+export type HabitCombine = 'each' | 'combined';
 
 export interface AchievementCriterion {
   /** Stable within its definition (and copied into instance snapshots). */
@@ -482,6 +487,16 @@ export interface AchievementCriterion {
   goalIds?: ID[];
   /** Manual criterion: what the user confirms. */
   label?: string;
+  // Habit criterion (Revision 1.2)
+  habitIds?: ID[];
+  measure?: HabitMeasure;
+  /** Sessions, dates, consecutive days, qualifying weeks (weekly) or total amount (quantity). */
+  target?: number;
+  /** Weekly: minimum sessions in a week for that week to qualify. */
+  perWeek?: number;
+  /** Quantity: unit of the linked numeric habits (must match). */
+  unit?: string;
+  combine?: HabitCombine;
 }
 
 export type CriteriaLogic = 'all' | 'any';
@@ -504,9 +519,28 @@ export interface AchievementDefinition {
   legacyDate?: ISODate;
   legacyProjectId?: ID;
   archived?: boolean;
+  // Library organisation (Revision 1.2). Absent element / type = unclassified.
+  element?: Element;
+  /** Achievement subcategory (separate from Bazaar subcategories). */
+  categoryId?: ID;
+  /** recurring | special | one_time. Absent = unclassified (reusable, like recurring). */
+  kind?: AchievementKind;
+  favorite?: boolean;
+  /** Last time it was placed in a cycle. */
+  lastUsedAt?: string;
 }
 
-export type CycleStatus = 'draft' | 'active' | 'completed' | 'reset';
+export type AchievementKind = 'recurring' | 'special' | 'one_time';
+
+/** User-made subcategory inside an element's achievement collection. */
+export interface AchievementCategory {
+  id: ID;
+  element: Element;
+  name: string;
+  order: number;
+}
+
+export type CycleStatus = 'draft' | 'active' | 'completed' | 'reset' | 'incomplete';
 
 export interface AchievementCycle {
   id: ID;
@@ -523,6 +557,12 @@ export interface AchievementCycle {
   bonusEventId?: ID;
   /** The completion celebration was shown. */
   celebrated?: boolean;
+  /** Revision 1.2: assigned local calendar month 'YYYY-MM'. Absent for older cycles. */
+  month?: string;
+  /** Closed as incomplete at the end of its month. */
+  closedAt?: string;
+  /** Cycle bonus reversed by an explicit correction. */
+  bonusReversalEventId?: ID;
 }
 
 export type InstanceStatus = 'pending' | 'earned' | 'replaced' | 'void';
@@ -553,6 +593,14 @@ export interface AchievementInstance {
   reuse?: Record<string, PriorCompletionMode>;
   earnedAt?: string;
   awardEventId?: ID;
+  /** Earned, but the reward had already been paid for this definition this month (reset / replacement). */
+  alreadyPaid?: boolean;
+  /** Award state after explicit review: reversed by a correction, or reinstated later. */
+  awardState?: 'paid' | 'reversed' | 'reinstated';
+  reversalEventIds?: ID[];
+  reinstatementEventIds?: ID[];
+  /** The user reviewed a discrepancy and chose to keep the award (until evidence changes again). */
+  reviewKeptAt?: string;
   replacedAt?: string;
   replacedById?: ID;
   createdAt: string;
@@ -632,4 +680,53 @@ export interface ApplicationSettings {
   defaultCycleBonus?: number;
   /** Set once the default Bazaar subcategories were added, so deleted defaults are never re-added. */
   subcategoriesSeeded?: boolean;
+  /** Revision 1.2 settings migration applied (week start, Quests name). */
+  rev12Migrated?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Habit Tracker (Revision 1.2). Habits supply achievement evidence only; they
+// never award points by themselves.
+// ---------------------------------------------------------------------------
+
+export type HabitMode = 'checkbox' | 'numeric';
+export type HabitScheduleKind = 'daily' | 'weekdays' | 'weekly' | 'monthly';
+
+export interface Habit {
+  id: ID;
+  name: string;
+  description?: string;
+  element?: Element;
+  icon?: string;
+  mode: HabitMode;
+  /** Numeric habits: e.g. "minutes", "sessions", "pages". */
+  unit?: string;
+  /** Numeric habits: amount in a day for that date to count as completed (default: any positive amount). */
+  dailyThreshold?: number;
+  schedule: HabitScheduleKind;
+  /** 'weekdays': 0 = Sunday … 6 = Saturday. */
+  weekdays?: number[];
+  /** 'weekly' / 'monthly': sessions per week / month. */
+  target?: number;
+  startDate?: ISODate;
+  endDate?: ISODate;
+  status: 'active' | 'paused' | 'archived';
+  order: number;
+  createdAt: string;
+}
+
+/**
+ * One log entry. Checkbox habits have at most one per date (deterministic id
+ * `${habitId}:${date}`), so repeated taps never add a second completion.
+ * Numeric habits may have several entries (sessions) per date.
+ */
+export interface HabitLog {
+  id: ID;
+  habitId: ID;
+  /** Local calendar date of the activity. */
+  date: ISODate;
+  /** Checkbox: 1. Numeric: the amount (> 0). */
+  value: number;
+  note?: string;
+  createdAt: string;
 }

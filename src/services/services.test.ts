@@ -241,14 +241,14 @@ describe('persistence, migration and backup', () => {
     class V2 extends AurumDB {
       constructor(n: string) {
         super(n);
-        this.version(2).stores({ achievements: 'id, projectId' }).upgrade(async (tx) => {
+        this.version(4).stores({ achievements: 'id, projectId' }).upgrade(async (tx) => {
           await tx.table('achievements').toCollection().modify(() => {});
         });
       }
     }
     const v2 = new V2(name);
     await v2.open();
-    expect(v2.verno).toBe(2);
+    expect(v2.verno).toBe(4);
     expect(await v2.routineEntries.count()).toBe(1);
     expect(await v2.ledger.count()).toBe(1);
     v2.close();

@@ -1,6 +1,6 @@
 import { db } from '../db/db';
 import { mutate } from '../db/repo';
-import { DEFAULT_CATEGORIES, DEFAULT_SUBCATEGORIES, ELEMENTS, SCHEMA_VERSION, defaultSettings, defaultSubcategoryId } from './defaults';
+import { DEFAULT_CATEGORIES, DEFAULT_SUBCATEGORIES, DEFAULT_WEEK_START, ELEMENTS, LEGACY_GRIMOIRE_NAME, SCHEMA_VERSION, defaultSettings, defaultSubcategoryId } from './defaults';
 import { analyseGoal, type GoalAnalysis } from '../domain/goals';
 import { paycheckPlan, type PaycheckInput, type PaycheckRow } from '../domain/paychecks';
 import { paydaysBetween } from '../domain/schedule';
@@ -36,6 +36,9 @@ export interface DataSet {
   achievementCycles: T.AchievementCycle[];
   achievementInstances: T.AchievementInstance[];
   achievementProgress: T.AchievementCriterionProgress[];
+  habits: T.Habit[];
+  habitLogs: T.HabitLog[];
+  achievementCategories: T.AchievementCategory[];
 }
 
 /** Creates settings and built-in categories on first run, then applies data migrations. Idempotent. */
@@ -48,6 +51,33 @@ export async function ensureInitialised(): Promise<void> {
     });
   }
   await migrateRevision11();
+  await migrateRevision12();
+}
+
+/**
+ * Revision 1.2 settings migration. Non-destructive and idempotent (flagged):
+ * - week start becomes Monday unless a week start was explicitly chosen
+ *   (user-confirmed Monday–Sunday);
+ * - the Grimoire becomes "Quests" only if its name was never customised.
+ * No record other than the settings row is touched. Cycles are never changed
+ * here: a cycle without a month is assigned one only when the user chooses.
+ */
+export async function migrateRevision12(): Promise<boolean> {
+  const s = await db.settings.get('app');
+  if (!s || (s.rev12Migrated && (s.schemaVersion ?? 1) >= SCHEMA_VERSION)) return false;
+  return mutate(['settings'], async (w) => {
+    const cur = (await db.settings.get('app'))!;
+    if (cur.rev12Migrated && (cur.schemaVersion ?? 1) >= SCHEMA_VERSION) return false;
+    const moduleNames = { ...cur.moduleNames };
+    if (!cur.rev12Migrated && moduleNames.grimoire === LEGACY_GRIMOIRE_NAME) moduleNames.grimoire = 'Quests';
+    await w.put('settings', {
+      ...cur, moduleNames,
+      weekStartsOn: cur.weekStartsOn ?? DEFAULT_WEEK_START,
+      rev12Migrated: true,
+      schemaVersion: Math.max(cur.schemaVersion ?? 1, SCHEMA_VERSION),
+    });
+    return true;
+  });
 }
 
 /**
@@ -65,7 +95,7 @@ export async function migrateRevision11(): Promise<{ subcategoriesAdded: number;
   const legacy = await db.achievements.toArray();
   const defs = await db.achievementDefinitions.toArray();
   const missingDefs = legacy.filter((a) => !defs.some((d) => d.legacyAchievementId === a.id));
-  if (s.subcategoriesSeeded && (s.schemaVersion ?? 1) >= SCHEMA_VERSION && !missingDefs.length) return { subcategoriesAdded: 0, definitionsAdded: 0 };
+  if (s.subcategoriesSeeded && (s.schemaVersion ?? 1) >= 2 && !missingDefs.length) return { subcategoriesAdded: 0, definitionsAdded: 0 };
   return mutate(['settings', 'subcategories', 'achievementDefinitions', 'achievements'], async (w) => {
     let subcategoriesAdded = 0;
     let definitionsAdded = 0;
@@ -95,8 +125,8 @@ export async function migrateRevision11(): Promise<{ subcategoriesAdded: number;
       } satisfies T.AchievementDefinition);
       definitionsAdded++;
     }
-    if (!cur.subcategoriesSeeded || (cur.schemaVersion ?? 1) < SCHEMA_VERSION) {
-      await w.put('settings', { ...cur, subcategoriesSeeded: true, schemaVersion: Math.max(cur.schemaVersion ?? 1, SCHEMA_VERSION) });
+    if (!cur.subcategoriesSeeded || (cur.schemaVersion ?? 1) < 2) {
+      await w.put('settings', { ...cur, subcategoriesSeeded: true, schemaVersion: Math.max(cur.schemaVersion ?? 1, 2) });
     }
     return { subcategoriesAdded, definitionsAdded };
   });
@@ -106,7 +136,7 @@ export async function loadAll(): Promise<DataSet> {
   const [settings, categories, accounts, funds, reviews, snapshots, incomeSchedules, incomeOccurrences, expenseSchedules,
     expenseOccurrences, allocations, budgetPlans, checklistTemplates, checklistCompletions, goals, goalDependencies, projects,
     projectMilestones, routineEntries, ledger, rewards, reservations, achievements, subcategories, achievementDefinitions,
-    achievementCycles, achievementInstances, achievementProgress] = await Promise.all([
+    achievementCycles, achievementInstances, achievementProgress, habits, habitLogs, achievementCategories] = await Promise.all([
     db.settings.get('app'), db.categories.orderBy('order').toArray(), db.accounts.toArray(), db.funds.toArray(), db.reviews.toArray(),
     db.snapshots.orderBy('effectiveDate').toArray(), db.incomeSchedules.toArray(), db.incomeOccurrences.toArray(),
     db.expenseSchedules.toArray(), db.expenseOccurrences.toArray(), db.allocations.toArray(), db.budgetPlans.orderBy('payday').toArray(),
@@ -115,12 +145,14 @@ export async function loadAll(): Promise<DataSet> {
     db.rewards.toArray(), db.reservations.toArray(), db.achievements.toArray(),
     db.subcategories.orderBy('order').toArray(), db.achievementDefinitions.toArray(), db.achievementCycles.orderBy('sequence').toArray(),
     db.achievementInstances.toArray(), db.achievementProgress.toArray(),
+    db.habits.orderBy('order').toArray(), db.habitLogs.orderBy('date').toArray(), db.achievementCategories.orderBy('order').toArray(),
   ]);
   return {
     settings: settings ?? defaultSettings(), categories, accounts: accounts.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name)),
     funds, reviews, snapshots, incomeSchedules, incomeOccurrences, expenseSchedules, expenseOccurrences, allocations, budgetPlans,
     checklistTemplates, checklistCompletions, goals, goalDependencies, projects, projectMilestones, routineEntries, ledger, rewards,
     reservations, achievements, subcategories, achievementDefinitions, achievementCycles, achievementInstances, achievementProgress,
+    habits, habitLogs, achievementCategories,
   };
 }
 

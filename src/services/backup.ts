@@ -74,6 +74,11 @@ export function validateBackup(raw: unknown): ValidationResult {
   uniq('ledger', 'dedupeKey');
   uniq('snapshots', 'reviewId');
   uniq('reservations', 'allocationId');
+  // Checkbox habits: one entry per habit and date.
+  const checks = ((b.tables as any).habitLogs ?? []).filter((l: any) => typeof l?.id === 'string' && l.id === `${l.habitId}:${l.date}`).map((l: any) => l.id);
+  if (new Set(checks).size !== checks.length) errors.push('Duplicate habit entries in habitLogs.');
+  for (const l of (b.tables as any).habitLogs ?? []) if (l && (!isISODate(l.date) || typeof l.value !== 'number' || !Number.isFinite(l.value) || l.value < 0)) { errors.push('A habit entry has an invalid date or amount.'); break; }
+  for (const c of (b.tables as any).achievementCycles ?? []) if (c?.month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(c.month)) { errors.push('An achievement cycle has an invalid month.'); break; }
   if (((b.tables as any).achievementCycles ?? []).filter((c: any) => c?.status === 'active').length > 1) errors.push('Backup has more than one active achievement cycle.');
   if (!((b.tables as any).settings ?? []).some((s: any) => s.id === 'app')) errors.push('Backup has no application settings.');
   return { ok: errors.length === 0, errors, counts, backup: errors.length ? undefined : b };

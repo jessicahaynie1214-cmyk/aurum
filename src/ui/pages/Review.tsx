@@ -129,7 +129,7 @@ function StepGoals() {
   const { plan, money, go } = useApp();
   const active = plan.goals.filter((g) => g.goal.status === 'active');
   return (
-    <Card title="Goals" subtitle="Progress updates from linked balances. Financial goals never award points." actions={<Button small onClick={() => go('destiny')}>Open Destiny Map</Button>}>
+    <Card title="Goals" subtitle="Progress updates from linked balances. Financial goals never award points." actions={<Button small onClick={() => go('oracle', 'all')}>Open goals</Button>}>
       {active.length ? <div className="list">{active.map((a) => (
         <div key={a.goal.id} className="list-item"><div className="grow"><strong>{a.goal.name}</strong><div className="muted small">{`${money(a.progress)} of ${money(a.goal.targetAmount)}`}</div></div>
           <Badge tone={a.linked ? 'info' : 'neutral'}>{a.linked ? 'Linked' : 'Not Linked'}</Badge>

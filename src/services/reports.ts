@@ -103,9 +103,16 @@ export async function buildWorkbook(d: DataSet, p: Plan, today: string): Promise
   sheet('Achievements', [{ header: 'Cycle', key: 'cycle', width: 20 }, { header: 'Slot', key: 'slot' }, { header: 'Achievement', key: 'name', width: 26 }, { header: 'Status', key: 's' }, { header: 'Earned', key: 'at', width: 22 }, { header: 'Reward points', key: 'pts' }],
     d.achievementInstances.filter((i) => d.achievementCycles.some((c) => c.id === i.cycleId && c.status !== 'draft'))
       .sort((a, b) => cycleName(a.cycleId).localeCompare(cycleName(b.cycleId)) || a.slot - b.slot)
-      .map((i) => ({ cycle: cycleName(i.cycleId), slot: i.slot + 1, name: i.snapshot.name, s: i.status, at: i.earnedAt, pts: i.status === 'earned' ? i.snapshot.reward : null })));
-  sheet('Cycles', [{ header: 'Cycle', key: 'name', width: 20 }, { header: 'Status', key: 's' }, { header: 'Activated', key: 'a', width: 22 }, { header: 'Ended', key: 'e', width: 22 }, { header: 'Bonus', key: 'b' }],
-    [...d.achievementCycles].sort((a, b) => a.sequence - b.sequence).map((c) => ({ name: cycleName(c.id), s: c.status, a: c.activatedAt, e: c.completedAt ?? c.resetAt, b: c.status === 'completed' ? c.bonus : null })));
+      .map((i) => ({ cycle: cycleName(i.cycleId), slot: i.slot + 1, name: i.snapshot.name, s: i.status === 'earned' && i.awardState && i.awardState !== 'paid' ? `earned (${i.awardState})` : i.status, at: i.earnedAt, pts: i.status === 'earned' && i.awardState !== 'reversed' && !i.alreadyPaid ? i.snapshot.reward : null })));
+  sheet('Cycles', [{ header: 'Cycle', key: 'name', width: 20 }, { header: 'Month', key: 'm' }, { header: 'Status', key: 's' }, { header: 'Activated', key: 'a', width: 22 }, { header: 'Ended', key: 'e', width: 22 }, { header: 'Bonus', key: 'b' }],
+    [...d.achievementCycles].sort((a, b) => a.sequence - b.sequence).map((c) => ({ name: cycleName(c.id), m: c.month ?? '', s: c.status, a: c.activatedAt, e: c.completedAt ?? c.closedAt ?? c.resetAt, b: c.status === 'completed' && !c.bonusReversalEventId && c.bonusEventId ? c.bonus : null })));
+
+  // Revision 1.2: habits are evidence only (no points).
+  const habitName = (id: string) => d.habits.find((h) => h.id === id)?.name ?? '';
+  sheet('Habits', [{ header: 'Habit', key: 'name', width: 26 }, { header: 'Tracking', key: 'mode' }, { header: 'Unit', key: 'unit' }, { header: 'Schedule', key: 'sch', width: 18 }, { header: 'Target', key: 't' }, { header: 'Status', key: 's' }, { header: 'Entries', key: 'n' }],
+    d.habits.map((h) => ({ name: h.name, mode: h.mode === 'numeric' ? 'Amount' : 'Checkbox', unit: h.unit ?? '', sch: h.schedule, t: h.target ?? null, s: h.status, n: d.habitLogs.filter((l) => l.habitId === h.id).length })));
+  sheet('Habit entries', [{ header: 'Date', key: 'date' }, { header: 'Habit', key: 'h', width: 26 }, { header: 'Amount', key: 'v' }, { header: 'Note', key: 'note', width: 30 }],
+    [...d.habitLogs].sort((a, b) => a.date.localeCompare(b.date)).map((l) => ({ date: l.date, h: habitName(l.habitId), v: l.value, note: l.note ?? '' })));
 
   const bal = pointBalances(d.ledger);
   sheet('Rewards', [{ header: 'Reward', key: 'name', width: 26 }, { header: 'Price', key: 'price', money: true }, { header: 'Point cost', key: 'cost' }, { header: 'Repeatable', key: 'rep' }, { header: 'Status', key: 's' }],

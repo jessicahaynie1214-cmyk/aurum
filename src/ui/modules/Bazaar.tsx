@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useApp } from '../context';
+import { PurseIcon } from '../icons';
 import { Badge, Button, Stat, Callout, Card, Empty, Field, Modal, MoneyInput, Select, Tabs, TextArea, TextInput, Toggle, attempt, fmtDate, useConfirm } from '../components';
 import { pointBalances, rewardPointCost, rewardState, type RewardState } from '../../domain/points';
 import { earliestSufficientUnallocated, paycheckRows, upcomingPaydays } from '../../domain/paychecks';
@@ -28,7 +29,7 @@ export function Bazaar() {
     <div>
       <div className="page-head">
         <div>
-          <h1><span className="sym">⚖</span>{data.settings.moduleNames.bazaar}</h1>
+          <h1><span className="sym"><PurseIcon size={26} /></span>{data.settings.moduleNames.bazaar}</h1>
           <p>Spend the points you have earned. {rate} point{rate === 1 ? '' : 's'} per $1, rounded up.</p>
         </div>
       </div>

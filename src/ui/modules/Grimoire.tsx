@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { useApp } from '../context';
 import { Badge, Button, Callout, Card, DateInput, Empty, Field, Modal, NumberInput, Progress, Select, Tabs, TextArea, TextInput, Toggle, attempt, fmtDate, toast, useConfirm } from '../components';
 import { AchievementsHub } from './Achievements';
+import { HabitTracker } from './Habits';
+import { SwordIcon } from '../icons';
 import { cycleLabel } from '../../domain/achievements';
 import { pointBalances, projectPointsEarned, splitPoints, suggestPoints } from '../../domain/points';
 import { inclusiveDays } from '../../domain/dates';
@@ -10,8 +12,8 @@ import * as game from '../../services/game';
 import { uid } from '../../db/repo';
 import { ELEMENT_MEANING } from '../../services/defaults';
 
-type Tab = 'routine' | 'projects' | 'ledger' | 'achievements' | 'history';
-const TABS: Tab[] = ['routine', 'projects', 'ledger', 'achievements', 'history'];
+type Tab = 'habits' | 'routine' | 'projects' | 'achievements' | 'ledger' | 'history';
+const TABS: Tab[] = ['habits', 'routine', 'projects', 'achievements', 'ledger', 'history'];
 
 const LEDGER_LABEL: Record<PointLedgerEvent['type'], string> = {
   routine_award: 'Routine points', milestone_award: 'Milestone', threshold_award: 'Progress threshold', project_bonus: 'Completion bonus',
@@ -24,16 +26,20 @@ export function usePoints() {
   return useMemo(() => pointBalances(data.ledger), [data.ledger]);
 }
 
-export function Grimoire() {
+/**
+ * QUESTS (Revision 1.2; formerly the Grimoire). Tabs, in order: Habit Tracker
+ * (default), Routine, Projects, Achievements, Ledger, Completed.
+ */
+export function Quests() {
   const { data, sub, go } = useApp();
-  const tab: Tab = TABS.includes(sub as Tab) ? (sub as Tab) : 'routine';
+  const tab: Tab = TABS.includes(sub as Tab) ? (sub as Tab) : 'habits';
   const p = usePoints();
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1><span className="sym">✒</span>{data.settings.moduleNames.grimoire}</h1>
-          <p>Personal accomplishments earn points. No streaks, no penalties, no daily check-ins.</p>
+          <h1><span className="sym"><SwordIcon size={26} /></span>{data.settings.moduleNames.grimoire || 'Quests'}</h1>
+          <p>Habits, routines, projects and achievements. No streaks, no penalties, no reminders.</p>
         </div>
       </div>
       <Card className="points-card">
@@ -48,10 +54,11 @@ export function Grimoire() {
         {p.negative && <Callout tone="bad" title="Negative point balance">A correction has left your available points below zero. Redemptions are paused until it is resolved.</Callout>}
       </Card>
       <div style={{ height: 16 }} />
-      <Tabs<Tab> value={tab} onChange={(t) => go('grimoire', t)} tabs={[
-        { value: 'routine', label: 'Routine Points' }, { value: 'projects', label: 'Projects' }, { value: 'ledger', label: 'Ledger' },
-        { value: 'achievements', label: 'Achievements' }, { value: 'history', label: 'Completed' },
+      <Tabs<Tab> value={tab} onChange={(t) => go('quests', t)} tabs={[
+        { value: 'habits', label: 'Habit Tracker' }, { value: 'routine', label: 'Routine' }, { value: 'projects', label: 'Projects' },
+        { value: 'achievements', label: 'Achievements' }, { value: 'ledger', label: 'Ledger' }, { value: 'history', label: 'Completed' },
       ]} />
+      {tab === 'habits' && <HabitTracker />}
       {tab === 'projects' && <Projects />}
       {tab === 'routine' && <Card title="Record routine points" symbol="✦"><QuickPoints /><RoutineList /></Card>}
       {tab === 'ledger' && <Ledger />}
@@ -122,12 +129,12 @@ function categoryClass(data: ReturnType<typeof useApp>['data'], id?: string) {
 function Projects() {
   const { data } = useApp();
   const [editing, setEditing] = useState<Project | null>(null);
-  const [filter, setFilter] = useState<'open' | 'all'>('open');
-  const list = data.projects.filter((p) => filter === 'all' || p.status !== 'completed').sort((a, b) => ['active', 'not_started', 'on_hold', 'completed'].indexOf(a.status) - ['active', 'not_started', 'on_hold', 'completed'].indexOf(b.status) || a.name.localeCompare(b.name));
+  const { today } = useApp();
+  const list = sortActiveProjects(data.projects.filter((p) => p.status !== 'completed'), today);
   return (
     <div className="stack">
       <div className="row-between">
-        <div className="chips"><button className={`chip ${filter === 'open' ? 'active' : ''}`} onClick={() => setFilter('open')}>In progress</button><button className={`chip ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>All</button></div>
+        <span className="muted small">Overdue first, then by deadline. Completed projects are in the Completed tab.</span>
         <Button variant="primary" onClick={() => setEditing(game.newProject())}>New project</Button>
       </div>
       {list.length ? <div className="grid-2">{list.map((p) => <ProjectCard key={p.id} p={p} onEdit={() => setEditing(p)} />)}</div>
@@ -135,6 +142,16 @@ function Projects() {
       {editing && <ProjectEditor project={editing} onClose={() => setEditing(null)} />}
     </div>
   );
+}
+
+/**
+ * Active projects (Revision 1.2): overdue deadlines first (oldest first), then
+ * upcoming deadlines (soonest first; a deadline of today is not overdue), then
+ * projects without a deadline. Ties keep creation order.
+ */
+export function sortActiveProjects(projects: Project[], today: string): Project[] {
+  const group = (p: Project) => (!p.deadline ? 2 : p.deadline < today ? 0 : 1);
+  return [...projects].sort((a, b) => group(a) - group(b) || (a.deadline ?? '').localeCompare(b.deadline ?? '') || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
 const STATUS_LABEL: Record<Project['status'], string> = { not_started: 'Not started', active: 'Active', on_hold: 'On hold', completed: 'Completed' };

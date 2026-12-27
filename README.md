@@ -5,12 +5,13 @@ Aurum is a private, installable web app (PWA) that combines paycheck-based finan
 | Module | Purpose |
 |---|---|
 | **The Treasury** | Accounts (checking, savings, credit cards, buy-now-pay-later, personal and car loans), balances, savings funds, financial reviews and snapshots, total debt and debt-reduction history |
-| **The Oracle** | Paycheck allocations: the next three paychecks with scheduled income, additional income, goal contributions, budgeted rewards and **Unallocated Income**; income schedules and per-paycheck overrides; completed paycheck history |
-| **The Destiny Map** | Weekly View, Quarterly View, All Goals and Achieved. Goals are *Linked* (progress read from balances) or *Not Linked* (progress entered by you); target dates are optional. Financial goals never award points. |
-| **The Grimoire** | Routine Points, Projects (milestones or percentage thresholds), the permanent points Ledger, **Achievements** (a library of achievements and ten-achievement cycles with an optional completion bonus) and Completed projects. No habits, streaks, levels or penalties. |
+| **The Oracle** | Paycheck Forecast (the next three paychecks with scheduled income, additional income, goal contributions, budgeted rewards and **Unallocated Income**; income schedules and per-paycheck overrides; past paychecks), then the goal views formerly in the Destiny Map: Weekly View, Quarterly View, All Goals and Achieved. Goals are *Linked* (progress read from balances) or *Not Linked* (progress entered by you); target dates are optional. Financial goals never award points. |
+| **Quests** (formerly the Grimoire) | Habit Tracker (evidence only, never points), Routine points, Projects (overdue first, then by deadline), **Achievements** (a library in Fire, Water, Air and Earth collections and monthly ten-achievement cycles with an optional completion bonus), the permanent points Ledger and Completed projects. No streaks, levels, penalties or reminders. |
 | **The Bazaar** | Rewards organised by element and optional subcategory, priced in points (default 1 point per $1, rounded up). Budgeting a reward reserves its points and places its price in the paycheck you choose. |
 
 **Revision 1.1** (December 2026) simplified the finance modules and added subcategories and achievement cycles. It was applied to existing data with a non-destructive migration; see [§3.9](#39-upgrading-to-revision-11) and [§13](#13-revision-11-changes).
+
+**Revision 1.2** (December 2026) reduced the navigation to four modules (Treasury, Oracle, Quests, Bazaar), merged the Destiny Map into the Oracle, renamed the Grimoire to Quests, and added habit tracking, monthly achievement cycles, the elemental Achievement Library and award corrections. Old links still work. See [§3.10](#310-upgrading-to-revision-12), [§14](#14-revision-12-changes) and [CHANGELOG.md](CHANGELOG.md).
 
 Nothing financial is pre-filled. Aurum starts empty, and demo data lives in a separate database.
 
@@ -31,6 +32,7 @@ Nothing financial is pre-filled. Aurum starts empty, and demo data lives in a se
 11. [Known limitations](#11-known-limitations)
 12. [Privacy and security](#12-privacy-and-security)
 13. [Revision 1.1 changes](#13-revision-11-changes)
+14. [Revision 1.2 changes](#14-revision-12-changes)
 
 ---
 
@@ -145,6 +147,15 @@ If sync was set up with v1.0, run the second script **once, before** updating th
 2. Paste the entire contents of [`supabase/migrations/0002_revision_1_1.sql`](supabase/migrations/0002_revision_1_1.sql) and click **Run**. It changes rules only (no data): achievement awards and cycle bonuses count in the server's point balance, and at most one achievement cycle can be active. Running it again is harmless.
 3. Then open Aurum on each device and tap **Update now**. On first start the app saves a local recovery snapshot ("Before app upgrade" under Backup & recovery), adds the new tables, seeds the default Bazaar subcategories once, and re-reads the shared dataset from the server.
 
+### 3.10 Upgrading to Revision 1.2
+
+**No SQL script is needed.** Revision 1.2 adds three tables (habits, habit entries, achievement subcategories), and the server's existing write function already accepts them under the same owner-only rules and Row Level Security.
+
+1. Download a backup first (**Menu → Backup & recovery → Download backup**).
+2. Open Aurum on each device and tap **Update now**. On first start the app saves a local recovery snapshot ("Before app upgrade"), adds the new tables, sets the week to Monday–Sunday if you never chose a week start, renames "The Grimoire" to "Quests" if you had not renamed it, and re-reads the shared dataset so the new tables sync.
+3. If a cycle was already **active** from Revision 1.1, the Active Cycle screen asks *Which month is this cycle for?* Nothing is changed until you answer. Choosing the current month keeps it active for that month. Choosing a future month returns it to a **draft** with all ten achievements, its name and its bonus, ready to activate during that month. Nothing is ever awarded by this step.
+4. Update every device you use. A device still on 1.1 keeps working but does not show habits.
+
 ---
 
 ## 4. Installing on iPad, Android and desktop
@@ -168,7 +179,8 @@ Browser storage can be cleared by the browser or the user, or lost with the devi
 - **Manual backup**: **Menu → Backup & recovery → Download backup**. You get a complete versioned JSON file (`format: "aurum-backup"`, `formatVersion: 1`) with every record and uploaded image. On iPad, choose **Save to Files** (iCloud Drive or On My iPad).
 - **Restore**: choose a backup file. It is validated (format, version, table structure, dates, duplicate ids) and summarised before anything changes. Restoring first saves an automatic recovery snapshot of the current data. With sync on, a restore becomes the shared dataset on every device (you must be online). Other devices download it and keep their previous data as a local recovery snapshot.
 - **Automatic recovery snapshots**: taken on this device after significant changes (finalised reviews, completed projects, reward allocations, purchases and cancellations), before restores, and before sync replacements. The number kept is configurable (**Settings → Data**, default 10). They protect against mistakes, **not** against losing the device or clearing browser data.
-- **Exports**: **Menu → Reports & exports** produces an Excel workbook and PDF reports. These are for reading, not for restoring.
+- **Exports**: **Menu → Reports & exports** produces an Excel workbook and PDF reports. These are for reading, not for restoring. The workbook includes Achievements, Cycles (with month and status, including Incomplete), Habits and Habit entries.
+- **Revision 1.2 tables** (habits, habit entries, achievement subcategories) and the new cycle and award fields (month, closing date, award state, linked corrections) are included in backups, restores and sync. Backups from 1.0 and 1.1 still restore. A restore is validated first: duplicate checkbox entries for one habit and date, impossible dates or amounts, and invalid cycle months are refused before anything changes. Restoring never awards points.
 
 ---
 
@@ -182,7 +194,8 @@ src/
   services/      Use-cases: finance, goals, game (Grimoire), rewards (Bazaar), settings,
                  backup, recovery, reports (xlsx/pdf), demo data, data loading/plan building
   sync/          Sync engine, three-way merge, Supabase remote, in-memory remote (tests), manager
-  ui/            React components, modules (Treasury, Oracle, Destiny, Grimoire, Bazaar),
+  ui/            React components, modules (Treasury, Oracle with the goal views, Quests with the
+                 Habit Tracker and Achievements, Bazaar), line icons,
                  pages (Review, Settings, Sync, Backup, Reports, Setup), theme, PWA update
 supabase/
   migrations/    0001_aurum_sync.sql — tables, RLS, validated write functions
@@ -197,7 +210,7 @@ e2e/             Browser end-to-end checks (Playwright) against the production b
 - **Immutable records**: point-ledger events, snapshots and routine entries cannot be edited or deleted. Mistakes are fixed with correction events.
 - **Money** is stored as integer cents and rates as basis points. Dates are local calendar dates (`YYYY-MM-DD`), with arithmetic on UTC day numbers, so time zones and daylight saving cannot shift a day.
 - **Demo data** lives in a separate IndexedDB database (`aurum-demo`) and is never synced.
-- **Routing**: hash-based (`#/grimoire/achievements`), so the app works from any sub-path and offline.
+- **Routing**: hash-based (`#/quests/achievements`), so the app works from any sub-path and offline. Old links (`#/destiny/...`, `#/grimoire/...`) are redirected to the Oracle and Quests.
 
 ---
 
@@ -266,9 +279,17 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 
 **Metrics**: total debt (sum of balances owed), cash, savings and net worth from balances; debt reduction from snapshots. *Year-to-date* compares with the latest snapshot on or before 1 January (or the earliest of the year, disclosed). Debt-to-income, emergency coverage and cash flow need inputs Aurum no longer tracks and are shown as unavailable for new snapshots.
 
-**Goals**: the planned contribution per paycheck is your own amount when set; otherwise remaining ÷ paychecks left before the target date (none without a target date), once prerequisites are complete. Quarterly milestones are cumulative. Progress is read from the linked balance, or entered manually for goals that are not linked. A savings balance can be used by only one goal at a time. Financial goals never award points. The Weekly View uses real calendar weeks (Sunday to Saturday by default; Settings → Schedule).
+**Goals**: the planned contribution per paycheck is your own amount when set; otherwise remaining ÷ paychecks left before the target date (none without a target date), once prerequisites are complete. Quarterly milestones are cumulative. Progress is read from the linked balance, or entered manually for goals that are not linked. A savings balance can be used by only one goal at a time. Financial goals never award points. The Weekly View uses real calendar weeks (Monday to Sunday by default since Revision 1.2; Settings → Schedule).
 
-**Achievements**: an achievement is earned when ALL (or ANY, as chosen) of its criteria are met: all selected projects completed, all selected milestones completed, selected goals achieved, N points earned since the cycle was activated, or your own confirmation. *Points since activation* counts only routine, milestone, threshold and project-completion points (and corrections to those); spending, refunds, reservation releases, achievement awards and cycle bonuses never count, and each cycle starts a fresh count. For records already complete before activation you choose per criterion: count them, require new completions, or link different records. Each achievement's reward is a ledger event with key `achievement:<instance>`, and each cycle bonus `cycle-bonus:<cycle>`; both keys are unique locally and on the server, so nothing is awarded twice by refreshing, reopening, restoring or syncing. Achievements are checked only after your own changes on a device, never during a restore or a sync download.
+**Achievements**: an achievement is earned when ALL (or ANY, as chosen) of its criteria are met: all selected projects completed, all selected milestones completed, selected goals achieved, N points earned since the cycle was activated, habit activity (see *Habit criteria*), or your own confirmation. *Points since activation* counts only routine, milestone, threshold and project-completion points (and corrections to those); spending, refunds, reservation releases, achievement awards and cycle bonuses never count, and each cycle starts a fresh count. For records already complete before activation you choose per criterion: count them, require new completions, or link different records. Each achievement's reward is a ledger event with a unique key (monthly cycles: `achievement:<definition>:<YYYY-MM>` and `cycle-bonus:<YYYY-MM>`; cycles from before Revision 1.2 keep `achievement:<instance>` and `cycle-bonus:<cycle>`). The keys are unique locally and on the server, so nothing is awarded twice by refreshing, reopening, retrying, restoring or syncing. Achievements are checked after your own changes, when the app opens or returns to the screen, and after a sync; never inside a restore.
+
+**Habits** are evidence only: logging a habit never earns, spends or reserves points. A checkbox habit has at most one entry per date (tapping again undoes it). A numeric habit may have several sessions per date; a date counts as *completed* when that day's total reaches the habit's daily amount (any positive amount if none is set). Future dates cannot be logged; past dates can. Paused and archived habits keep their entries. Schedules (every day, chosen weekdays, N times a week, N times a month) only decide which days are shown as planned; missing a planned day has no consequence.
+
+**Habit criteria** in achievements count, within the cycle's calendar month only (from the 1st, even before activation, up to today or the month end): sessions, distinct completed dates, consecutive completed days, a total amount (numeric habits with the same unit only), or a minimum number of completed dates per week for N weeks. Weeks follow the week start; days of a week outside the month do not count. With several habits, *each* means every habit must reach the target on its own, *combined* means their entries are added together (a date logged for two habits counts once for dates and consecutive days).
+
+**Monthly cycles**: each cycle belongs to one calendar month (`YYYY-MM`) and has exactly ten achievements. Only one cycle is active. You activate it yourself, during its month; future months can be prepared as drafts. Criteria are checked only against activity dated in that month (projects, milestones, goals, points and confirmations dated later do not count). When the month ends, an unfinished cycle closes as **Incomplete**: earned awards are kept, no bonus, no penalty, and closed cycles are never reopened. The bonus is paid once, for the tenth earned achievement. A replacement cycle in the same month never pays an achievement or the bonus a second time: award keys are `achievement:<definition>:<YYYY-MM>` and `cycle-bonus:<YYYY-MM>`, unique locally and on the server. A One-time achievement is unavailable once earned.
+
+**Corrections**: progress is always recomputed from current records, so fixing a habit entry or a project changes progress at once. An award that no longer qualifies is listed for review; it is never taken back automatically. Reversing it needs your confirmation, which shows the points and the effect on available and reserved points. The reversal is a separate correction linked to the original award, which stays in the ledger. If the achievement qualifies again you can reinstate it (another linked correction); no duplicate award is created.
 
 **Points**: `available = awards (including achievement awards and cycle bonuses) + corrections − reservations + releases`. A purchase converts a reservation into spending without deducting the points a second time. Corrections require a note.
 
@@ -281,11 +302,12 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 | Domain (26) | `npm test` | Dates, money, biweekly schedules and overrides, Unallocated Income per paycheck (negative allowed, cancelled rewards excluded, not-received income), sufficient-unallocated suggestion, frozen plans, Linked and Not Linked goals, optional target dates, dependencies, milestones, points, metrics marked unavailable, achievement criteria (point targets, prior completions, ALL/ANY, slots) |
 | Services (24) | `npm test` | Atomic writes, one snapshot per review, immutable ledger, award-once semantics, points-only reservations, purchase, cancel and move, price revision, negative balances, backup validation and restore |
 | Revision 1.1 (18) | `npm test` | Subcategory seeding once (idempotent, deleted defaults not re-added, same-name reuse), legacy achievements copied without awards, subcategory create/rename/reorder/delete with reassignment, cycles: ten slots, one active, award once, 9 earned = no bonus, 10th = bonus once, per-cycle bonus never retroactive, replace and reset, edits never change history, viewing/copying awards nothing, fresh points baseline, spending ignored, reuse choices, backup round-trip, restore awards nothing |
-| Migration (1 + 1 optional) | `npm test` | A genuine version-1 IndexedDB database upgraded by the current code: every version-1 record byte-for-byte unchanged, settings gain only the migration markers, recovery snapshot taken, sync re-read. With `AURUM_BACKUP=/path/to/backup.json` the same check runs on a real backup (isolated, prints aggregates only) |
-| Sync engine (12) | `npm test` | Two simulated devices against an in-memory server with the same contract as Supabase, including the same achievement earned offline on two devices (awarded once, bonus once) and two devices activating different cycles (one stays active) |
+| Migration (3 + 1 optional) | `npm test` | Genuine version-1 and version-2 IndexedDB databases upgraded by the current code: every earlier record byte-for-byte unchanged, settings gain only the migration markers, exactly one recovery snapshot, sync re-read, an active cycle without a month is left for you to assign. With `AURUM_BACKUP=/path/to/backup.json` the same check runs on a real backup (isolated, prints aggregates only) |
+| Sync engine (14) | `npm test` | Habit entries sync; the same checkbox date ticked on two devices gives one entry; a habit-based achievement earned offline on two devices is paid once. Two simulated devices against an in-memory server with the same contract as Supabase, including the same achievement earned offline on two devices (awarded once, bonus once) and two devices activating different cycles (one stays active) |
 | Extras (8) | `npm test` | Settings validation, categories, empty first run, xlsx worksheets (including Achievements and Cycles), PDF generation, demo isolation, restore clears sync bookkeeping |
 | SQL | `bash supabase/tests/run.sh` (needs local PostgreSQL) | v1.0 checks (owner claim, RLS, no direct writes, conflicts, duplicates, immutability, server-side points, atomic groups, epoch reset) plus 0002: achievement points counted, one active cycle, rules-only migration, idempotency |
-| End-to-end (59 checks + 15 optional) | `npm run build && npm run test:e2e` | Setup, Oracle wording and tabs, Destiny and Grimoire tab order, points and milestones, points-only reward budgeting, purchase, a full ten-achievement cycle in the browser (award once, bonus once, reload awards nothing, 5 × 2 grid, muted/full-colour badges), review with one snapshot, exports, backup with new tables, offline use, layouts, square reward images, no external requests. With `AURUM_BACKUP` set, a real v1.0 backup is written into a version-1 browser database, upgraded and every module rendered (numbers only, no screenshots) |
+| Revision 1.2 (28) | `npm test` | §10 acceptance groups 1–9 and 11 on isolated fixtures: idempotent migration and restore with reconciliation, old links, Unallocated Income including negatives, habits (four schedules, both modes, repeated taps, sessions, no future dates, edit/undo/backdate, archive), every habit measure with units, each/combined, month windows, automatic awards once, zero-point badges, 9 vs 10 earned, month-end Incomplete, early completion, reset and replacement in the same month, review/reverse/reinstate with balance impact, project order, library filters, eligibility, one-time badges, earned history by year and month |
+| End-to-end (70 checks + 22 optional) | `npm run build && npm run test:e2e` | Four-item navigation in order with icons, old Destiny and Grimoire links, Oracle and Quests tab order, Habit Tracker (checkbox tap and undo, numeric sessions, no future dates, month navigation), phone: labels not clipped, no horizontal scroll, all six tabs visible, library collections; setup, Oracle wording, points and milestones, points-only reward budgeting, purchase, a full ten-achievement cycle in the browser (award once, bonus once, reload awards nothing, 5 × 2 grid, muted/full-colour badges), review with one snapshot, exports, backup with new tables, offline use, layouts, square reward images, no external requests. With `AURUM_BACKUP` set, a real 1.0 or 1.1 backup is written into a genuine version-1 or version-2 browser database, upgraded to version 3 and every module and old link rendered; counts, images and the points balance are compared and opening the app must award nothing (numbers only, no screenshots) |
 
 ---
 
@@ -321,3 +343,18 @@ These are shown in the app and included in the Excel *Assumptions* sheet.
 - **Legacy achievements** become library achievements with a manual criterion and no reward. They are placed in no cycle and award nothing.
 - **Editable defaults**: default cycle bonus (100 points; Settings → Points), week start (Sunday; Settings → Schedule), subcategories (Settings → Categories).
 - **Server**: run `0002_revision_1_1.sql` once (§3.9) before updating.
+
+---
+
+## 14. Revision 1.2 changes
+
+- **Data preserved.** The upgrade (database version 3) adds three tables only. Nothing is reset, reseeded, reclassified or deleted, and no ids change. Settings change only as described in §3.10. A recovery snapshot is taken once, before upgrading.
+- **Navigation**: Treasury (tree), Oracle (crescent moon), Quests (sword), Bazaar (coin purse). Destiny and Grimoire are no longer separate modules; their links redirect.
+- **Oracle tabs**: Paycheck Forecast (default; Next paychecks, Income, Past paychecks), Weekly View, Quarterly View, All Goals, Achieved. Goals, contributions, overrides and allocations are unchanged.
+- **Quests tabs**: Habit Tracker (default), Routine, Projects, Achievements, Ledger, Completed.
+- **Habit Tracker**: checkbox or amount habits, four schedules, week and month views with navigation, planned / any-day / logged / not-applicable days, pause, archive, backdating. No streaks, penalties, reminders or points.
+- **Projects** are listed overdue first, then by deadline (today and later), then without a deadline; ties keep creation order. A missed deadline never costs points. Completed projects move to Completed.
+- **Achievements**: habit criteria; automatic awards; zero-point badges; monthly cycles with Incomplete closing; Fire, Water, Air and Earth collections with optional subcategories; Recurring, Special and One-time types; search, favourites, filters, sorting, archive; badge history by year and month; review, reversal and reinstatement with linked corrections. Existing achievements are left **Unclassified** until you choose a collection; they are never classified automatically.
+- **Server**: no SQL changes (§3.10).
+- Migration, award keys, backup validation and how this was verified: [docs/REVISION_1_2_MIGRATION.md](docs/REVISION_1_2_MIGRATION.md).
+
